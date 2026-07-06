@@ -1,0 +1,62 @@
+:root { color-scheme: dark; font-family: Inter, system-ui, sans-serif; background:#05080d; color:#d8e0ea; font-synthesis:none; --bg:#05080d; --surface:#09111a; --surface-2:#0c1622; --border:#203044; --muted:#718095; --violet:#9b68ef; --gold:#f4b323; --green:#2ac98b; --red:#f0646b; }
+* { box-sizing:border-box; }
+html,body,#root { min-width:320px; min-height:100%; margin:0; }
+body { background:var(--bg); }
+button,input { font:inherit; }
+button,a { -webkit-tap-highlight-color:transparent; }
+button { color:inherit; }
+a { color:inherit; text-decoration:none; }
+.app-shell { min-height:100vh; padding:0 14px 10px; background:#05080d; }
+.topbar { height:62px; display:flex; align-items:center; gap:14px; border-bottom:1px solid #142235; }
+.brand { display:flex; align-items:center; min-width:205px; gap:10px; font-weight:650; letter-spacing:-.02em; color:#f1f4f8; }
+.brand img { width:34px; height:38px; object-fit:contain; }
+.market-select,.network-select { height:38px; border:1px solid var(--border); background:#0a121c; border-radius:4px; padding:0 13px; display:flex; align-items:center; gap:10px; font:500 12px "IBM Plex Mono",monospace; }
+.coin { display:grid; place-items:center; width:20px; height:20px; border-radius:50%; color:#fff; background:#e68a17; font-size:12px; }
+.network-dot { width:7px; height:7px; border-radius:50%; background:var(--violet); }
+.network-select.warning { color:var(--gold); }
+.topbar-spacer { flex:1; }
+.market-state { display:flex; align-items:center; gap:7px; color:var(--green); font:500 11px "IBM Plex Mono",monospace; white-space:nowrap; }
+.market-state>span { width:7px;height:7px;border-radius:50%;background:currentColor; }
+.market-state.danger { color:var(--red); }
+.quick-links { display:flex; align-items:center; gap:20px; padding:0 12px; border-left:1px solid var(--border); font:500 10px "IBM Plex Mono",monospace; color:#a9b5c5; }
+.quick-links a:hover { color:#fff; }
+.wallet-button { min-width:188px;height:38px;border:1px solid #8542d6;background:transparent;color:#bd82ff;border-radius:4px;font:600 11px "IBM Plex Mono",monospace; }
+.wallet-button:hover:not(:disabled) { background:#25133c; }
+.wallet-button.connected { color:#d2c0f5; border-color:#4e376e; }
+.market-strip { min-height:60px; margin:0 0 10px; border:1px solid var(--border); border-top:0; background:#07101a; display:flex; align-items:stretch; overflow-x:auto; }
+.market-title { min-width:190px; padding:12px 16px; display:flex;align-items:center;gap:10px;border-right:1px solid var(--border); }
+.market-title strong { font:600 15px "IBM Plex Mono",monospace;color:#f1f4f7; }
+.market-title span { color:var(--violet); border:1px solid #4b356b; padding:3px 6px; border-radius:2px; font:500 9px "IBM Plex Mono"; white-space:nowrap; }
+.market-stat { min-width:125px; padding:11px 16px; border-right:1px solid var(--border); display:grid; align-content:center; gap:5px; }
+.market-stat span { color:var(--muted); font:500 9px "IBM Plex Mono"; white-space:nowrap; }
+.market-stat strong { font:500 11px "IBM Plex Mono"; color:#b8c4d3; white-space:nowrap; }
+.positive { color:var(--green)!important; }.negative { color:var(--red)!important; }.gold { color:var(--gold)!important; }
+.trading-grid { display:grid; grid-template-columns:250px minmax(450px,1fr) 220px 290px; gap:8px; min-height:538px; }
+.panel { background:var(--surface); border:1px solid var(--border); border-radius:4px; overflow:hidden; }
+.panel-title { height:40px; display:flex; align-items:center; justify-content:space-between; padding:0 14px; }
+.panel-title h2,.chart-toolbar h2 { margin:0; color:var(--violet); font:600 10px "IBM Plex Mono"; text-transform:uppercase; letter-spacing:.06em; }
+.panel-title button { border:0;background:none;color:var(--muted);font:500 9px "IBM Plex Mono"; }
+.table-head { display:grid; grid-template-columns:1.2fr .8fr .8fr; padding:0 14px 7px; color:var(--muted); font:500 9px "IBM Plex Mono"; }
+.table-head span:nth-child(n+2) { text-align:right; }
+.book-row { position:relative; display:grid; grid-template-columns:1.2fr .8fr .8fr; height:24px; align-items:center; padding:0 14px; font:500 10px "IBM Plex Mono"; overflow:hidden; }
+.book-row::before { content:"";position:absolute;inset:1px 0 1px auto;width:var(--depth);opacity:.16; }
+.book-row.ask::before { background:var(--red); }.book-row.bid::before { background:var(--green); }
+.book-row span { position:relative;z-index:1; }.book-row span:nth-child(n+2){text-align:right;color:#c2ccd8}.book-row.ask span:first-child{color:var(--red)}.book-row.bid span:first-child{color:var(--green)}
+.book-row:hover { background:#101b28; }
+.mid-price { height:48px; padding:0 14px;display:flex;align-items:center;gap:8px;border-top:1px solid var(--border);border-bottom:1px solid var(--border); }
+.mid-price strong { font:600 19px "IBM Plex Mono"; color:var(--gold); }.mid-price>span{color:var(--gold)}.mid-price small{margin-left:auto;color:var(--muted);font:9px "IBM Plex Mono"}
+.book-balance { display:flex;justify-content:space-between;padding:8px 14px;border-top:1px solid var(--border);border-bottom:2px solid #174b3b;font:9px "IBM Plex Mono"; }
+.book-balance span:first-child { color:var(--green) }.book-balance span:last-child { color:var(--red) }
+.chart-panel { display:grid;grid-template-rows:40px 28px 1fr;min-height:538px; }.chart-loading{place-items:center;color:var(--muted);font:12px "IBM Plex Mono"}
+.chart-toolbar { display:flex;align-items:center;gap:15px;padding:0 14px;border-bottom:1px solid #142235;color:var(--muted);font:500 9px "IBM Plex Mono"; }.chart-toolbar h2{margin-right:12px}.chart-toolbar button{border:0;background:none;color:var(--violet);border-bottom:2px solid var(--violet);height:40px}.chart-toolbar i{height:18px;width:1px;background:var(--border)}
+.chart-symbol { display:flex;align-items:center;gap:12px;padding:0 14px;font:500 10px "IBM Plex Mono"; }.chart-symbol span{color:var(--muted)}.chart-canvas{min-height:450px}
+.trade-row { height:29px;display:grid;grid-template-columns:1.2fr .8fr .9fr;align-items:center;padding:0 12px;font:500 9px "IBM Plex Mono"; }.trade-row span:nth-child(n+2){text-align:right}.trades-panel{min-width:0}
+.order-rail { display:grid;gap:8px;grid-template-rows:auto 1fr; }.order-ticket{padding-bottom:10px}.order-ticket>*:not(.panel-title){margin-left:12px;margin-right:12px}.side-toggle,.order-types{display:grid;grid-template-columns:1fr 1fr;margin-bottom:10px}.side-toggle button{height:32px;border:1px solid var(--border);background:#15151b;font:600 11px "IBM Plex Mono"}.side-toggle .buy.active{background:#207c59;color:#fff}.side-toggle .sell.active{background:#7d3038;color:#fff}.order-types{grid-template-columns:1fr 1fr 1fr}.order-types button{height:28px;border:1px solid var(--border);background:#0b131d;color:var(--muted);font:9px "IBM Plex Mono"}.order-types button.active{background:#172335;color:#fff}.order-ticket label:not(.checkbox){display:grid;gap:5px;margin-bottom:10px;color:#a8b3c1;font:9px "IBM Plex Mono"}.order-ticket input{height:36px;background:#0b141f;border:1px solid #2a3c52;border-radius:3px;color:#e1e6ed;padding:0 10px;font:500 11px "IBM Plex Mono";outline:none}.order-ticket input:focus{border-color:#8d4cdb;box-shadow:0 0 0 1px #8d4cdb}.allocation{display:flex;justify-content:space-between;padding-top:10px;border-top:2px solid #2b3d50;color:var(--muted);font:8px "IBM Plex Mono"}.order-summary{display:grid;gap:7px;margin-top:14px!important;margin-bottom:12px!important;font:9px "IBM Plex Mono"}.order-summary div{display:flex;justify-content:space-between}.order-summary dt{color:var(--muted)}.order-summary dd{margin:0;color:#c9d2dc}.checkbox{display:flex!important;align-items:center;gap:7px!important;color:#a5b0bf!important;font:9px "IBM Plex Mono"!important}.checkbox input{width:14px;height:14px}.submit-order{width:calc(100% - 24px);height:34px;margin-top:11px!important;border:1px solid transparent;border-radius:3px;color:#fff;font:600 10px "IBM Plex Mono"}.submit-order.buy{background:#258b63}.submit-order.sell{background:#a3424c}.submit-order:disabled{opacity:.45}.form-status{min-height:26px;color:var(--muted);font:8px/1.4 "IBM Plex Mono";margin-bottom:0!important}
+.collateral-panel{padding-bottom:12px}.risk-list{display:grid;gap:7px;padding:0 14px;margin:0;font:9px "IBM Plex Mono"}.risk-list div{display:flex;justify-content:space-between}.risk-list dt{color:var(--muted)}.risk-list dd{margin:0;color:#d5dce5}.risk-meter{margin:13px 14px 0;padding-top:10px;border-top:1px solid var(--border);font:9px "IBM Plex Mono";display:grid;grid-template-columns:1fr auto;gap:7px;color:var(--muted)}.risk-meter b{color:var(--green)}.risk-meter i{grid-column:1/-1;height:5px;background:#1a2635}.risk-meter i span{display:block;width:36%;height:100%;background:var(--violet)}
+.collateral-actions{margin:12px 14px 0;padding-top:10px;border-top:1px solid var(--border);display:grid;gap:7px;font:9px "IBM Plex Mono"}.collateral-actions label{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:8px;color:var(--muted)}.collateral-actions input{height:28px;min-width:0;background:#0b141f;border:1px solid #2a3c52;color:#e1e6ed;padding:0 8px}.collateral-actions>div{display:grid;grid-template-columns:1fr 1fr;gap:6px}.collateral-actions button{height:28px;border:1px solid #4e376e;background:#151d29;color:#cda6ff}.collateral-actions button:disabled{opacity:.4}.collateral-actions p{min-height:24px;margin:0;color:var(--muted);line-height:1.35}
+.bottom-grid{display:grid;grid-template-columns:1fr .95fr;gap:8px;margin-top:8px;min-height:190px}.tabs{height:44px;display:flex;align-items:end;gap:22px;padding:0 14px;border-bottom:1px solid var(--border)}.tabs button{height:36px;border:0;border-bottom:2px solid transparent;background:none;color:var(--muted);font:500 9px "IBM Plex Mono"}.tabs button.active{color:var(--violet);border-color:var(--violet)}.position-row{display:grid;grid-template-columns:1fr .7fr .8fr 1fr 1fr 1fr .9fr 1.1fr .9fr;min-width:790px;height:50px;align-items:center;padding:0 14px;border-bottom:1px solid #182637;font:9px "IBM Plex Mono"}.position-row.head{height:38px;color:var(--muted)}.table-scroll{overflow-x:auto}.right-bottom{display:grid;grid-template-rows:1fr 1fr;gap:8px}.fill-table{display:grid;grid-template-columns:.8fr 1fr .6fr 1fr .8fr .9fr;padding:0 14px;font:9px "IBM Plex Mono"}.settlement-row{display:grid;grid-template-columns:.7fr 1.1fr 1fr .8fr .9fr 1fr;gap:8px;padding:0 14px;font:9px "IBM Plex Mono"}.settlement-row a{color:var(--violet)}.settlement-row strong{color:var(--green)}
+footer{height:28px;display:flex;align-items:end;justify-content:space-between;color:var(--muted);font:8px "IBM Plex Mono"}.online{color:var(--green)}.offline{color:var(--gold)}
+@media(max-width:1300px){.trading-grid{grid-template-columns:240px minmax(420px,1fr) 280px}.trades-panel{display:none}.quick-links{display:none}.bottom-grid{grid-template-columns:1fr}.right-bottom{grid-template-columns:1fr 1fr;grid-template-rows:1fr}.market-state{display:none}}
+@media(max-width:900px){.app-shell{padding:0 8px 8px}.topbar{height:auto;min-height:58px;flex-wrap:wrap;padding:8px 0}.brand{min-width:0;flex:1}.brand span{font-size:14px}.brand img{width:28px;height:31px}.market-select,.network-select{order:3}.wallet-button{min-width:145px}.trading-grid{display:grid;grid-template-columns:1fr;min-height:0}.book-panel{order:2}.chart-panel{order:1;min-height:420px}.chart-canvas{min-height:340px}.order-rail{order:3;grid-template-columns:1fr 1fr;grid-template-rows:auto}.market-strip{margin-top:8px}.bottom-grid{grid-template-columns:1fr}.right-bottom{grid-template-columns:1fr}.positions-panel{min-height:150px}}
+@media(max-width:620px){.topbar-spacer,.network-select{display:none}.market-select{order:0}.wallet-button{width:100%;order:4}.market-strip{min-height:54px}.market-title{min-width:155px}.market-stat{min-width:110px}.order-rail{grid-template-columns:1fr}.chart-toolbar span:nth-of-type(n+4),.chart-toolbar i{display:none}.chart-panel{min-height:360px}.chart-canvas{min-height:285px}.bottom-grid{min-height:0}.settlement-row,.fill-table{overflow-x:auto;min-width:560px}.right-bottom>.panel{overflow-x:auto}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}

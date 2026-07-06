@@ -1,0 +1,32 @@
+{
+  "name": "@templars/relay-indexer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run src",
+    "dev": "tsx watch src/main.ts",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@hono/node-server": "2.0.8",
+    "@templars/shared": "workspace:*",
+    "ethers": "6.17.0",
+    "hono": "4.12.28",
+    "pg": "8.22.0",
+    "viem": "2.54.6",
+    "ws": "8.21.0",
+    "zod": "4.3.6"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.9",
+    "@types/pg": "8.16.0",
+    "@types/ws": "8.18.1",
+    "tsx": "4.21.0",
+    "typescript": "5.9.3",
+    "vitest": "4.1.10"
+  }
+}

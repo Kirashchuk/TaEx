@@ -1,0 +1,26 @@
+[profile.default]
+src = "src"
+test = "test"
+script = "script"
+out = "out"
+cache_path = "cache"
+libs = ["../node_modules"]
+solc_version = "0.8.30"
+evm_version = "prague"
+optimizer = true
+optimizer_runs = 20000
+via_ir = true
+fs_permissions = [{ access = "read-write", path = "../deployments" }]
+
+remappings = ["@openzeppelin/contracts/=../node_modules/@openzeppelin/contracts/"]
+
+[fuzz]
+runs = 1000
+
+[invariant]
+runs = 256
+depth = 128
+fail_on_revert = false
+
+[rpc_endpoints]
+arc_testnet = "${ARC_TESTNET_RPC_URL}"

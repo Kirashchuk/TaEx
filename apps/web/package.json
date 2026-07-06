@@ -1,0 +1,31 @@
+{
+  "name": "@templars/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc -b && vite build",
+    "typecheck": "tsc -b --pretty false",
+    "lint": "tsc -b --pretty false",
+    "test": "vitest run src"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "5.101.2",
+    "@templars/shared": "workspace:*",
+    "lightweight-charts": "5.2.0",
+    "react": "19.2.7",
+    "react-dom": "19.2.7",
+    "viem": "2.54.6",
+    "wagmi": "3.6.21"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.12",
+    "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.3",
+    "@vitejs/plugin-react": "6.0.3",
+    "typescript": "5.9.3",
+    "vite": "8.1.3",
+    "vitest": "4.1.10"
+  }
+}

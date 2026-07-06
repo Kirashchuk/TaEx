@@ -1,0 +1,22 @@
+{
+  "name": "templars-exchange",
+  "private": true,
+  "packageManager": "pnpm@11.7.0",
+  "scripts": {
+    "build": "pnpm -r build",
+    "test": "pnpm -r test",
+    "lint": "pnpm -r lint",
+    "typecheck": "pnpm -r typecheck",
+    "contracts:build": "forge build --root contracts",
+    "contracts:test": "forge test --root contracts -vvv",
+    "rust:test": "cargo test --workspace --all-targets",
+    "arc:check": "node scripts/check-arc-rpc.mjs",
+    "oracle:publish": "node apps/relay-indexer/scripts/publish-testnet-oracle.mjs",
+    "dev": "pnpm --parallel --filter @templars/relay-indexer --filter @templars/web dev"
+  },
+  "devDependencies": {
+    "@openzeppelin/contracts": "5.6.1",
+    "typescript": "5.9.3",
+    "viem": "2.54.6"
+  }
+}

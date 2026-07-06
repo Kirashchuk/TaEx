@@ -1,0 +1,31 @@
+{
+  "status": "template-not-deployed",
+  "chainId": 5042002,
+  "rpcUrl": "https://rpc.testnet.arc.network",
+  "explorerUrl": "https://testnet.arcscan.app",
+  "deploymentBlock": null,
+  "transactionHash": null,
+  "contracts": {
+    "collateralVault": null,
+    "marketRegistry": null,
+    "riskConfig": null,
+    "positionLedger": null,
+    "insuranceFund": null,
+    "oracleAdapter": null,
+    "settlementEngine": null
+  },
+  "roles": {
+    "protocolAdmin": null,
+    "marketAdmin": null,
+    "riskAdmin": null,
+    "settlementRelay": null,
+    "keeper": null,
+    "pauser": null,
+    "oraclePublisher": null
+  },
+  "market": {
+    "id": "0x4254432d50455250000000000000000000000000000000000000000000000000",
+    "symbol": "BTC-PERP",
+    "collateral": "0x3600000000000000000000000000000000000000"
+  }
+}

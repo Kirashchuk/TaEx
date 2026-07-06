@@ -1,0 +1,16 @@
+{
+  "status": "superseded-no-user-positions",
+  "reason": "Initial role assignment used the address later excluded by the owner; replaced by manifest.json.",
+  "deploymentBlock": 50500110,
+  "contracts": {
+    "collateralVault": "0xE334968545c2d0DCFEd74866B7C86AfED0493A5b",
+    "marketRegistry": "0xF1845ACe251194CA07d7787C7c9BfbE7719bEafe",
+    "riskConfig": "0x57fB86e402eD31fEb4efeAb1403cD72BA6A3b8D6",
+    "positionLedger": "0xB4488B8aE47E4ceB7a3A75b971f475e44c75536F",
+    "insuranceFund": "0xcD41f4c7339cB1889f42b4EbE703dAE3cDb57A29",
+    "oracleAdapter": "0xFC326F03C76449289d176968F1Bf9058dea33918",
+    "settlementEngine": "0x0a36a43902Ed825a5CDf0b63aFFAe18903503102"
+  },
+  "firstTransactionHash": "0x79954adc9e8c5c150d13bfdd62f86eb5975434ea3b936a4ea1f1a4615e3ee831",
+  "finalTransactionHash": "0x4816fe65484374635ae9df719b5fd8cc0a031f88ed833f2625402925cfdd0501"
+}
