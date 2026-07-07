@@ -14,6 +14,7 @@
     "gas:status": "node scripts/gas-status.mjs",
     "oracle:publish": "node apps/relay-indexer/scripts/publish-testnet-oracle.mjs",
     "oracle:supervised": "node scripts/oracle-supervisor.mjs",
+    "keeper": "node apps/relay-indexer/scripts/keeper.mjs",
     "stack:start": "powershell -ExecutionPolicy Bypass -File scripts/start-stack.ps1",
     "stack:stop": "powershell -ExecutionPolicy Bypass -File scripts/stop-stack.ps1",
     "dev": "pnpm --parallel --filter @templars/relay-indexer --filter @templars/web dev"

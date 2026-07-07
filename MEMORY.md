@@ -48,10 +48,10 @@
 - [x] Прибрано Demo-маркери: демо-книга, фейкові трейди, фейковий колатерал, фейкові 24h-статистики (тепер Pyth), фейковий баланс книги — 2026-07-07
 
 ### Фаза 2 — Keeper-сервіси (автономність протоколу)
-- [ ] Funding keeper: періодичний виклик applyFunding (зараз лише в `e2e-risk-arc-testnet.mjs`)
-- [ ] Liquidation keeper: моніторинг margin ratio всіх акаунтів → liquidate() при пробитті maintenance margin
-- [ ] Газовий бюджет keeper'ів: окремий облік витрат, включити в моніторинг газу з Фази 0
-- [ ] Сценарій bad debt: перевірити покриття insurance fund (зараз резерв 0.024 USDC — символічний)
+- [x] Funding keeper: `apps/relay-indexer/scripts/keeper.mjs` — щогодинний `updateFunding` з індексом `clamp(преміум book mid vs oracle, ±maxFundingRate)×markPrice`; скип на протухлому оракулі та суб-центових дельтах — 2026-07-07
+- [x] Liquidation keeper: скан relay `/v1/accounts` кожні 20с → `accountState()` → `liquidate()` при equity < maintenance; скип при протухлому оракулі — 2026-07-07
+- [x] Газовий бюджет keeper'ів: окремий гаманець 0x9A9D…3405 (KEEPER_ROLE granted, 0.03 USDC), власні пороги в gas-status (warn 0.02/stop 0.005), телеметрія балансу в keeper.log — 2026-07-07
+- [x] Сценарій bad debt: телеметрія insurance reserve (зараз 0.0417 USDC) + алерт при reserve <1% open notional; аналіз і процедура top-up (seed) в operations.md — покриття символічне, це зафіксовано — 2026-07-07
 
 ### Фаза MM — Маркетмейкінг-ваулт (ADR-0005, додано 2026-07-07)
 - [x] ADR-0005 (`docs/adr/0005-market-maker-vault.md`): MakerVault (LP-шари) + operator EOA + бот; альтернативи (bot-only, EIP-1271) і trust-модель зафіксовані
@@ -181,6 +181,19 @@
 - Перевірено: повний typecheck воркспейсу, rust 9/9, web 6/6, relay 5/5; UI наживо через preview (реальні числа в стрипі, графік рендериться, порожня книга чесна).
 
 **Наступний крок:** Фаза 2 — keeper-сервіси.
+
+### 2026-07-07/08 — Ітерація: Фаза 2 закрита (keeper-сервіси)
+**Виконано:**
+- Окремий keeper-гаманець `0x9A9D1F974415f2C6ce2c90d32Ad3896134063405` (keystore `.runtime/keystores/keeper.json`, env `.runtime/keeper.env`): `create-keeper-wallet.mjs` + `setup-keeper.mjs` (grantRole 0x1b28382c…, funding 0.03 USDC 0xffc9076d…). Окремий ключ = чистий газовий облік і жодних nonce-гонок з оракулом на deployer.
+- `apps/relay-indexer/scripts/keeper.mjs` (`pnpm keeper`): funding-цикл (щогодини, преміум-семпли book mid vs oracle щохвилини), liquidation-цикл (20с, relay `/v1/accounts` → accountState → liquidate), телеметрія (5 хв: газ keeper, insurance reserve, open notional; алерти в alerts.log). Стартує зі start-stack автоматично при наявності keeper.env (`-SkipKeeper` вимикає).
+- Relay: новий `GET /v1/accounts` (список акаунтів з розміром позиції і колатералем).
+- gas-status: keeper-гаманець з власними порогами (warn 0.02/stop 0.005) — щоб малий бюджет keeper'а не тригерив critical і не блокував старт оракула.
+- Перевірено наживо: keeper стартував, телеметрія пише (reserve 41676 atomic = 0.0417 USDC), funding коректно скипнув на протухлому оракулі (age 17778s), сканер ліквідацій пройшов по 4 акаунтах (усі size 0 — no-op). Relay 5/5 тестів.
+- operations.md: секція «Keeper services» (setup, семантика funding-індексу, умови ліквідації, bad-debt покриття + InsuranceFund.seed()).
+
+**Не зроблено (свідомо):** живий ліквідаційний дриль (потребує оракул + недомаржинована позиція ≈ 0.05+ USDC газу) — відкладено до поповнення газу користувачем; логіка liquidate() доведена раніше в e2e-risk-arc-testnet.mjs, keeper викликає той самий метод.
+
+**Наступний крок:** Фаза 3 — безпека API.
 
 ---
 

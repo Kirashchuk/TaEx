@@ -14,17 +14,30 @@ const rpcUrl = process.env.ARC_TESTNET_RPC_URL ?? "https://rpc.testnet.arc.netwo
 const warnWei = BigInt(process.env.GAS_WARN_WEI ?? "300000000000000000"); // 0.30 USDC ≈ 2h oracle runway
 const stopWei = BigInt(process.env.GAS_STOP_WEI ?? "50000000000000000"); // 0.05 USDC ≈ 4 settleFill reservations
 
+// The keeper runs on a deliberately small budget (one liquidation reserves ~0.0074 USDC),
+// so it carries its own thresholds instead of the oracle-sized global ones.
 const wallets = [
-  { name: "deployer", role: "oracle publisher + admin", keystore: resolve(runtime, "keystores", "deployer.json") },
-  { name: "relay", role: "settleFill submitter", keystore: resolve(runtime, "keystores", "relay.json") },
+  { name: "deployer", role: "oracle publisher + admin", keystore: resolve(runtime, "keystores", "deployer.json"), warn: warnWei, stop: stopWei },
+  { name: "relay", role: "settleFill submitter", keystore: resolve(runtime, "keystores", "relay.json"), warn: warnWei, stop: stopWei },
+  {
+    name: "keeper", role: "funding + liquidations", keystore: resolve(runtime, "keystores", "keeper.json"), optional: true,
+    warn: BigInt(process.env.KEEPER_GAS_WARN_WEI ?? "20000000000000000"), // 0.02 USDC
+    stop: BigInt(process.env.KEEPER_GAS_STOP_WEI ?? "5000000000000000"), // 0.005 USDC
+  },
 ];
 
 const results = [];
 for (const wallet of wallets) {
-  const keystore = JSON.parse(await readFile(wallet.keystore, "utf8"));
+  let keystore;
+  try {
+    keystore = JSON.parse(await readFile(wallet.keystore, "utf8"));
+  } catch (error) {
+    if (wallet.optional) continue;
+    throw error;
+  }
   const address = `0x${keystore.address}`;
   const balance = await getBalance(address);
-  const status = balance < stopWei ? "critical" : balance < warnWei ? "warning" : "ok";
+  const status = balance < wallet.stop ? "critical" : balance < wallet.warn ? "warning" : "ok";
   results.push({ name: wallet.name, role: wallet.role, address, balanceWei: balance.toString(), balanceUsdc: formatUsdc(balance), status });
 }
 

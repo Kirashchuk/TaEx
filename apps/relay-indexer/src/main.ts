@@ -68,6 +68,18 @@ app.get("/v1/fills", async (c) => {
     : await db.query(`${base} ORDER BY f.block_number DESC LIMIT 100`);
   return c.json(result.rows);
 });
+app.get("/v1/accounts", async (c) => {
+  const rows = await db.query<{ account: string; size: string | null; balance: string | null }>(
+    `SELECT c.account, p.size, c.balance FROM collateral_projection c
+     LEFT JOIN position_projection p ON p.account = c.account AND p.market_id = $1
+     UNION
+     SELECT p.account, p.size, c.balance FROM position_projection p
+     LEFT JOIN collateral_projection c ON c.account = p.account
+     WHERE p.market_id = $1`,
+    [BTC_PERP_MARKET_ID],
+  );
+  return c.json(rows.rows.map((row) => ({ account: row.account, size: row.size ?? "0", collateral: row.balance ?? "0" })));
+});
 app.get("/v1/accounts/:address", async (c) => {
   const address = getAddress(c.req.param("address"));
   const [collateral, positions] = await Promise.all([

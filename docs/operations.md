@@ -39,6 +39,15 @@ Manual order, when starting pieces individually:
 - Contracts are immutable. Rollback means pause old contracts, deploy a new version, publish a new manifest, and explicitly migrate testnet balances/positions under an approved procedure. Never repoint a manifest silently.
 - Keep the previous frontend and service images available until the post-deploy lifecycle test passes.
 
+## Keeper services (funding + liquidations)
+
+- The keeper runs as `apps/relay-indexer/scripts/keeper.mjs` (`pnpm keeper`); `scripts/start-stack.ps1` starts it automatically when `.runtime/keeper.env` exists (`-SkipKeeper` to opt out).
+- **Dedicated wallet**: create with `node apps/relay-indexer/scripts/create-keeper-wallet.mjs`, then grant `KEEPER_ROLE` and fund gas with `node apps/relay-indexer/scripts/setup-keeper.mjs` (stop the oracle first — it shares the deployer nonce). A separate key keeps keeper gas spend accountable (`scripts/gas-status.mjs` tracks it with its own thresholds: warn 0.02 / stop 0.005 USDC) and cannot race the oracle publisher's nonce.
+- **Funding**: every `FUNDING_INTERVAL_SECONDS` (default 1 h) the keeper pushes `updateFunding` with an index delta of `clamp(avg premium, ±maxFundingRate) × markPrice`, where the premium is the matcher book mid vs oracle price sampled once a minute. Sub-cent deltas and stale-oracle windows are skipped (no gas spent). Positions pay lazily on their next touch.
+- **Liquidations**: every `LIQUIDATION_INTERVAL_SECONDS` (default 20 s) the keeper scans relay `GET /v1/accounts`, reads `engine.accountState()` for accounts with open positions, and calls `liquidate(account, market, |size|)` when equity < maintenance margin. Skipped while the oracle is stale — `liquidate` would revert `OracleInvalid`.
+- **Telemetry**: every `TELEMETRY_INTERVAL_SECONDS` (default 5 min) the keeper logs its gas balance, the insurance fund reserve, and open notional to `.runtime/keeper.log`; alerts land in `.runtime/alerts.log` when keeper gas runs low or the reserve drops below 1% of open notional.
+- **Bad-debt coverage**: the insurance fund reserve is symbolic on this testnet (~0.04 USDC from fees). A single deep-underwater liquidation can exceed it; the deficit is recorded on-chain (`InsuranceDeficitRecorded`) and indexed into the `liquidations` table. Top up with `InsuranceFund.seed(amount)` from any funded account if a drill needs real coverage.
+
 ## Market-maker vault (ADR-0005)
 
 - Deploy: `forge script script/DeployMakerVault.s.sol --root contracts` with `PROTOCOL_ADMIN_ADDRESS`, `MM_OPERATOR_ADDRESS`, `COLLATERAL_VAULT_ADDRESS`, `SETTLEMENT_ENGINE_ADDRESS` set. Record the address in the manifest and `MAKER_VAULT_ADDRESS`.

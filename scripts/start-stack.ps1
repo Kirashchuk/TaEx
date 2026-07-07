@@ -12,6 +12,7 @@
 param(
   [switch]$SkipOracle,
   [switch]$SkipWeb,
+  [switch]$SkipKeeper,
   [switch]$Rebuild,
   [switch]$ForceOracle  # start the oracle even when the gas pre-flight reports critical
 )
@@ -134,7 +135,27 @@ if (-not $SkipOracle) {
   Write-Host "[--] oracle skipped (-SkipOracle)" -ForegroundColor Yellow
 }
 
-# --- 5. Web --------------------------------------------------------------------
+# --- 5. Keeper (funding + liquidations) -----------------------------------------
+$keeperEnvFile = Join-Path $runtime "keeper.env"
+if ($SkipKeeper) {
+  Write-Host "[--] keeper skipped (-SkipKeeper)" -ForegroundColor Yellow
+} elseif (-not (Test-Path $keeperEnvFile)) {
+  Write-Warning "keeper wallet not configured (.runtime/keeper.env missing) - run create-keeper-wallet.mjs + setup-keeper.mjs; continuing without keeper"
+} else {
+  $pids.keeper = Start-Logged "keeper" "node" @((Join-Path $root "apps\relay-indexer\scripts\keeper.mjs"))
+  $keeperLog = Join-Path $runtime "keeper.log"
+  $deadline = (Get-Date).AddSeconds(30)
+  $keeperUp = $false
+  while ((Get-Date) -lt $deadline) {
+    if ((Test-Path $keeperLog) -and (Select-String -Path $keeperLog -Pattern '"started":true' | Select-Object -Last 1)) { $keeperUp = $true; break }
+    if (-not (Get-Process -Id $pids.keeper -ErrorAction SilentlyContinue)) { break }
+    Start-Sleep -Seconds 2
+  }
+  if ($keeperUp) { Write-Host "[ok] keeper is running" -ForegroundColor Green }
+  else { Write-Warning "keeper did not report startup - check $keeperLog and .runtime/keeper.err.log" }
+}
+
+# --- 6. Web --------------------------------------------------------------------
 if (-not $SkipWeb) {
   $viteBin = Join-Path $root "apps\web\node_modules\vite\bin\vite.js"
   if (-not (Test-Path $viteBin)) { $viteBin = Join-Path $root "node_modules\vite\bin\vite.js" }
