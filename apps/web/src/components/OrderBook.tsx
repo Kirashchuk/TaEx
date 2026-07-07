@@ -1,18 +1,22 @@
 import { memo } from "react";
 import type { BookSnapshot, Level } from "../types";
 
-export const OrderBook = memo(function OrderBook({ book }: { book: BookSnapshot }) {
+export const OrderBook = memo(function OrderBook({ book, fallbackMark = 0 }: { book: BookSnapshot; fallbackMark?: number }) {
   const asks = book.asks.slice(0, 8).toReversed();
   const bids = book.bids.slice(0, 8);
-  const mark = asks.at(-1)?.price ?? bids[0]?.price ?? 62_842.5;
+  const mark = asks.at(-1)?.price ?? bids[0]?.price ?? fallbackMark;
+  const bidTotal = sum(bids);
+  const askTotal = sum(asks);
+  const depth = bidTotal + askTotal;
+  const bidShare = depth > 0 ? (bidTotal / depth) * 100 : 0;
   return (
     <section className="panel book-panel">
       <PanelTitle title="Order book" action="0.5  ⌄" />
       <div className="table-head"><span>Price (USDC)</span><span>Size (BTC)</span><span>Total</span></div>
-      <div className="book-rows asks">{asks.map((level, i) => <BookRow key={`a-${level.price}-${i}`} level={level} side="ask" total={sum(asks.slice(i))} />)}</div>
-      <div className="mid-price"><strong>{money(mark)}</strong><span>↓</span><small>{money(mark)} Mark</small></div>
-      <div className="book-rows bids">{bids.map((level, i) => <BookRow key={`b-${level.price}-${i}`} level={level} side="bid" total={sum(bids.slice(0, i + 1))} />)}</div>
-      <div className="book-balance"><span>B <b>51.24%</b></span><span><b>48.76%</b> S</span></div>
+      <div className="book-rows asks">{asks.length === 0 ? <p className="table-note">No asks</p> : asks.map((level, i) => <BookRow key={`a-${level.price}-${i}`} level={level} side="ask" total={sum(asks.slice(i))} />)}</div>
+      <div className="mid-price"><strong>{mark > 0 ? money(mark) : "—"}</strong><span>↓</span><small>{mark > 0 ? money(mark) : "—"} Mark</small></div>
+      <div className="book-rows bids">{bids.length === 0 ? <p className="table-note">No bids</p> : bids.map((level, i) => <BookRow key={`b-${level.price}-${i}`} level={level} side="bid" total={sum(bids.slice(0, i + 1))} />)}</div>
+      <div className="book-balance">{depth > 0 ? <><span>B <b>{bidShare.toFixed(2)}%</b></span><span><b>{(100 - bidShare).toFixed(2)}%</b> S</span></> : <><span>B <b>—</b></span><span><b>—</b> S</span></>}</div>
     </section>
   );
 });

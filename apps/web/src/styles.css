@@ -60,3 +60,8 @@ footer{height:28px;display:flex;align-items:end;justify-content:space-between;co
 @media(max-width:900px){.app-shell{padding:0 8px 8px}.topbar{height:auto;min-height:58px;flex-wrap:wrap;padding:8px 0}.brand{min-width:0;flex:1}.brand span{font-size:14px}.brand img{width:28px;height:31px}.market-select,.network-select{order:3}.wallet-button{min-width:145px}.trading-grid{display:grid;grid-template-columns:1fr;min-height:0}.book-panel{order:2}.chart-panel{order:1;min-height:420px}.chart-canvas{min-height:340px}.order-rail{order:3;grid-template-columns:1fr 1fr;grid-template-rows:auto}.market-strip{margin-top:8px}.bottom-grid{grid-template-columns:1fr}.right-bottom{grid-template-columns:1fr}.positions-panel{min-height:150px}}
 @media(max-width:620px){.topbar-spacer,.network-select{display:none}.market-select{order:0}.wallet-button{width:100%;order:4}.market-strip{min-height:54px}.market-title{min-width:155px}.market-stat{min-width:110px}.order-rail{grid-template-columns:1fr}.chart-toolbar span:nth-of-type(n+4),.chart-toolbar i{display:none}.chart-panel{min-height:360px}.chart-canvas{min-height:285px}.bottom-grid{min-height:0}.settlement-row,.fill-table{overflow-x:auto;min-width:560px}.right-bottom>.panel{overflow-x:auto}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
+.table-note{padding:14px;margin:0;color:var(--muted);font:9px "IBM Plex Mono"}
+.cancel-button{height:24px;padding:0 10px;border:1px solid #6e3745;background:#1d1218;color:#f08894;font:500 9px "IBM Plex Mono";cursor:pointer}
+.cancel-button:hover{background:#2a1a20}
+.chart-toolbar button.ghost{color:var(--muted);border-bottom-color:transparent;cursor:pointer}
+.chart-toolbar button.ghost:hover{color:#d5dce5}

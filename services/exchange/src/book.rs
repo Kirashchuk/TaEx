@@ -23,6 +23,22 @@ pub struct BookSnapshot {
     pub sequence: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenOrder {
+    pub client_order_id: String,
+    pub side: String,
+    #[serde(with = "crate::domain::i128_string")]
+    pub quantity: i128,
+    #[serde(with = "crate::domain::i128_string")]
+    pub remaining: i128,
+    #[serde(with = "crate::domain::i128_string")]
+    pub limit_price: i128,
+    pub expiry: u64,
+    pub reduce_only: bool,
+    pub received_sequence: u64,
+}
+
 #[derive(Debug, Error)]
 pub enum BookError {
     #[error("duplicate client order id")]
@@ -175,6 +191,29 @@ impl OrderBook {
         }
     }
 
+    pub fn open_orders(&self, account: &str) -> Vec<OpenOrder> {
+        let collect = |side: &BTreeMap<i128, VecDeque<RestingOrder>>, label: &str| {
+            side.values()
+                .flatten()
+                .filter(|resting| resting.verified.order.account.eq_ignore_ascii_case(account))
+                .map(|resting| OpenOrder {
+                    client_order_id: resting.verified.order.client_order_id.clone(),
+                    side: label.to_owned(),
+                    quantity: resting.verified.order.quantity,
+                    remaining: resting.remaining,
+                    limit_price: resting.verified.order.limit_price,
+                    expiry: resting.verified.order.expiry,
+                    reduce_only: resting.verified.order.reduce_only,
+                    received_sequence: resting.verified.received_sequence,
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut orders = collect(&self.bids, "buy");
+        orders.extend(collect(&self.asks, "sell"));
+        orders.sort_by_key(|order| order.received_sequence);
+        orders
+    }
+
     pub fn has_order(&self, account: &str, client_order_id: &str) -> bool {
         self.bids
             .values()
@@ -266,6 +305,27 @@ mod tests {
         let fills = book.place(order("0x01", 2, 1_000, 100, 2)).unwrap();
         assert!(fills.is_empty());
         assert!(book.snapshot(10).asks.is_empty());
+    }
+
+    #[test]
+    fn open_orders_returns_resting_orders_for_account_only() {
+        let mut book = OrderBook::default();
+        book.place(order("0x01", 1, 2_000, 99, 1)).unwrap();
+        book.place(order("0x01", 2, -3_000, 105, 2)).unwrap();
+        book.place(order("0x02", 3, 1_000, 98, 3)).unwrap();
+        // partial fill: taker consumes half of the resting ask
+        book.place(order("0x02", 4, 1_500, 105, 4)).unwrap();
+
+        let orders = book.open_orders("0x01");
+        assert_eq!(orders.len(), 2);
+        assert_eq!(orders[0].side, "buy");
+        assert_eq!(orders[0].remaining, 2_000);
+        assert_eq!(orders[1].side, "sell");
+        assert_eq!(orders[1].quantity, -3_000);
+        assert_eq!(orders[1].remaining, 1_500);
+        assert_eq!(book.open_orders("0x03").len(), 0);
+        // case-insensitive account match
+        assert_eq!(book.open_orders("0X01").len(), 2);
     }
 
     #[test]

@@ -227,7 +227,7 @@ pub fn unix_time() -> u64 {
         .as_secs()
 }
 
-mod i128_string {
+pub(crate) mod i128_string {
     use serde::{Deserialize, Deserializer, Serializer};
 
     pub fn serialize<S: Serializer>(value: &i128, serializer: S) -> Result<S::Ok, S::Error> {

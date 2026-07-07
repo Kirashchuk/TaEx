@@ -2,14 +2,10 @@ import { useEffect, useState, startTransition } from "react";
 import { matcherUrl, matcherWsUrl } from "../config";
 import type { BookSnapshot, FillRow } from "../types";
 
-const demoBook: BookSnapshot = {
-  asks: Array.from({ length: 8 }, (_, index) => ({ price: 62_846.5 + index * 2.5, quantity: 0.42 + index * 0.137 })),
-  bids: Array.from({ length: 8 }, (_, index) => ({ price: 62_836.5 - index * 2.5, quantity: 0.38 + index * 0.151 })),
-  sequence: 0,
-};
+const emptyBook: BookSnapshot = { asks: [], bids: [], sequence: 0 };
 
 export function useMarketFeed() {
-  const [book, setBook] = useState<BookSnapshot>(demoBook);
+  const [book, setBook] = useState<BookSnapshot>(emptyBook);
   const [fills, setFills] = useState<FillRow[]>([]);
   const [connected, setConnected] = useState(false);
 
@@ -18,6 +14,23 @@ export function useMarketFeed() {
     void fetch(`${matcherUrl}/v1/book`, { signal: controller.signal })
       .then((response) => (response.ok ? response.json() : Promise.reject(new Error("matcher unavailable"))))
       .then((data: BookSnapshot) => startTransition(() => setBook(normalizeBook(data))))
+      .catch(() => undefined);
+    // seed the trades panel with fills matched before this page connected
+    void fetch(`${matcherUrl}/v1/fills`, { signal: controller.signal })
+      .then((response) => (response.ok ? response.json() : Promise.reject(new Error("matcher unavailable"))))
+      .then((data: Array<{ price: string; quantity: string; matchSequence: number; taker: { order: { quantity: string } } }>) => {
+        const seeded = data
+          .slice(-14)
+          .reverse()
+          .map((fill) => ({
+            id: `seed-${fill.matchSequence}`,
+            side: Number(fill.taker.order.quantity) > 0 ? ("Buy" as const) : ("Sell" as const),
+            price: fromPrice(Number(fill.price)),
+            quantity: fromQuantity(Number(fill.quantity)),
+            time: "—",
+          }));
+        if (seeded.length) setFills((current) => (current.length ? current : seeded));
+      })
       .catch(() => undefined);
 
     let socket: WebSocket | undefined;

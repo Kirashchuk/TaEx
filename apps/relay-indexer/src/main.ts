@@ -43,7 +43,31 @@ app.get("/ready", async (c) => {
   ]);
   return c.json({ ready: chainId === ARC_CHAIN_ID && cursor.rowCount === 1, chainId, cursor: cursor.rows[0] });
 });
-app.get("/v1/fills", async (c) => c.json((await db.query("SELECT * FROM fills ORDER BY block_number DESC LIMIT 100")).rows));
+app.get("/v1/market", async (c) => {
+  const [oracle, riskConfig, openInterest] = await Promise.all([
+    indexer.client.readContract({ address: config.oracleAdapter, abi: oracleAbi, functionName: "getPrice", args: [BTC_PERP_MARKET_ID] }),
+    indexer.client.readContract({ address: config.riskConfig, abi: riskConfigAbi, functionName: "getConfig", args: [BTC_PERP_MARKET_ID] }),
+    db.query<{ oi: string | null }>("SELECT SUM(ABS(size))::text AS oi FROM position_projection"),
+  ]);
+  return c.json({
+    marketId: BTC_PERP_MARKET_ID,
+    markPrice: oracle[0].toString(),
+    publishTime: Number(oracle[1]),
+    initialMarginRate: riskConfig.initialMarginRate.toString(),
+    maintenanceMarginRate: riskConfig.maintenanceMarginRate.toString(),
+    openInterest: openInterest.rows[0]?.oi ?? "0",
+  });
+});
+app.get("/v1/fills", async (c) => {
+  const account = c.req.query("account");
+  const base =
+    "SELECT f.*, rt.status AS settlement_status, rt.updated_at AS settled_at " +
+    "FROM fills f LEFT JOIN relay_transactions rt ON rt.fill_id = f.fill_id";
+  const result = account
+    ? await db.query(`${base} WHERE f.maker=$1 OR f.taker=$1 ORDER BY f.block_number DESC LIMIT 100`, [getAddress(account).toLowerCase()])
+    : await db.query(`${base} ORDER BY f.block_number DESC LIMIT 100`);
+  return c.json(result.rows);
+});
 app.get("/v1/accounts/:address", async (c) => {
   const address = getAddress(c.req.param("address"));
   const [collateral, positions] = await Promise.all([

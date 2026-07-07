@@ -1,9 +1,9 @@
-import { useQuery } from "@tanstack/react-query";
 import { ARC_CHAIN_ID, ARC_USDC, erc20Abi, vaultAbi } from "@templars/shared";
 import { useState } from "react";
 import { parseUnits } from "viem";
 import { useAccount, usePublicClient, useWriteContract } from "wagmi";
-import { collateralVaultAddress, relayUrl } from "../config";
+import { collateralVaultAddress } from "../config";
+import { deriveMetrics, useAccountInfo, useMarketInfo } from "../hooks/useExchangeData";
 
 export function AccountRisk() {
   const { address, chainId } = useAccount();
@@ -12,17 +12,12 @@ export function AccountRisk() {
   const [amount, setAmount] = useState("100");
   const [status, setStatus] = useState("Approve and deposit Arc Testnet USDC, or withdraw available collateral.");
   const [pending, setPending] = useState(false);
-  const account = useQuery({
-    queryKey: ["account", address],
-    enabled: Boolean(address),
-    queryFn: async () => {
-      const response = await fetch(`${relayUrl}/v1/accounts/${address}`);
-      if (!response.ok) throw new Error("account unavailable");
-      return response.json() as Promise<{ collateral: string }>;
-    },
-  });
-  const isDemo = !address || !account.data;
-  const collateral = Number(account.data?.collateral ?? 10_845_320_000) / 1e6;
+  const account = useAccountInfo();
+  const market = useMarketInfo();
+  const metrics = deriveMetrics(account.data, market.data);
+  const connected = Boolean(address && account.data);
+  const collateral = metrics?.collateralUsdc ?? 0;
+  const ratioPercent = metrics && metrics.marginRatio !== null ? metrics.marginRatio * 100 : null;
   const canTransact = Boolean(address && publicClient && collateralVaultAddress && chainId === ARC_CHAIN_ID && !pending);
 
   async function deposit() {
@@ -66,20 +61,24 @@ export function AccountRisk() {
 
   return (
     <section className="panel collateral-panel" id="collateral">
-      <div className="panel-title"><h2>Collateral (USDC) {isDemo ? "· Demo" : ""}</h2><button type="button" onClick={() => void account.refetch()}>Refresh</button></div>
+      <div className="panel-title"><h2>Collateral (USDC)</h2><button type="button" onClick={() => void account.refetch()}>Refresh</button></div>
       <dl className="risk-list">
-        <div><dt>Available</dt><dd>{collateral.toLocaleString(undefined, { minimumFractionDigits: 2 })}</dd></div>
-        <div><dt>Margin used</dt><dd>{isDemo ? "2,154.68" : "—"}</dd></div>
-        <div><dt>Margin ratio</dt><dd>{isDemo ? "20.00%" : "—"}</dd></div>
-        <div><dt>Maintenance margin</dt><dd>{isDemo ? "1,077.34" : "—"}</dd></div>
-        <div><dt>Account equity</dt><dd>{isDemo ? "13,000.00" : collateral.toFixed(2)}</dd></div>
+        <div><dt>Available</dt><dd>{connected ? collateral.toLocaleString(undefined, { minimumFractionDigits: 2 }) : "—"}</dd></div>
+        <div><dt>Margin used</dt><dd>{connected && metrics ? metrics.marginUsed.toFixed(2) : "—"}</dd></div>
+        <div><dt>Margin ratio</dt><dd>{connected && ratioPercent !== null ? `${ratioPercent.toFixed(2)}%` : "—"}</dd></div>
+        <div><dt>Maintenance margin</dt><dd>{connected && metrics ? metrics.maintenanceMargin.toFixed(2) : "—"}</dd></div>
+        <div><dt>Account equity</dt><dd>{connected && metrics ? metrics.equity.toFixed(2) : "—"}</dd></div>
       </dl>
       <div className="collateral-actions">
         <label>Amount<input value={amount} onChange={(event) => setAmount(event.target.value)} inputMode="decimal" /></label>
         <div><button type="button" disabled={!canTransact} onClick={() => void deposit()}>Deposit</button><button type="button" disabled={!canTransact} onClick={() => void withdraw()}>Withdraw</button></div>
         <p role="status">{chainId && chainId !== ARC_CHAIN_ID ? "Switch to Arc Testnet to transact." : status}</p>
       </div>
-      <div className="risk-meter"><span>Risk · margin ratio</span><b>{isDemo ? "20.0%" : "—"}</b><i><span /></i></div>
+      <div className="risk-meter">
+        <span>Risk · margin ratio</span>
+        <b className={ratioPercent !== null && ratioPercent > 80 ? "negative" : ""}>{ratioPercent !== null ? `${ratioPercent.toFixed(1)}%` : "—"}</b>
+        <i><span style={{ width: `${Math.min(100, Math.max(2, ratioPercent ?? 0))}%` }} /></i>
+      </div>
     </section>
   );
 }

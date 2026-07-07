@@ -40,12 +40,12 @@
 - [x] Порядок поповнення газу: `docs/runbooks/gas-refill.md` (faucet.circle.com вручну / переказ з 0xa16A…7637, пастки, суми, дії після поповнення) — 2026-07-07
 
 ### Фаза 1 — Реальні дані в UI (щоб біржа виглядала і працювала як біржа)
-- [ ] BottomPanel: реальні позиції з relay `/v1/accounts/:address` (розмір, entry, mark, PnL, liq. price)
-- [ ] Matcher: endpoint GET відкритих ордерів акаунта (зараз нема) + вкладка «Orders» в UI з кнопкою Cancel
-- [ ] Recent fills: реальні дані з relay `/v1/fills` + статус on-chain сетлменту з `/v1/transactions/:fillId`
-- [ ] AccountRisk: реальні margin used / margin ratio / maintenance (дані є в risk snapshot matcher; або рахувати на клієнті з позиції + oracle price)
-- [ ] PriceChart: реальні свічки — агрегація філів у Postgres (OHLCV view) або історія Pyth Hermes
-- [ ] Прибрати «Demo» маркери там, де дані стали реальними
+- [x] BottomPanel: реальні позиції з relay `/v1/accounts/:address` + `/v1/market` (розмір, entry, mark, PnL, liq. price, margin ratio; математика в `useExchangeData.deriveMetrics` з юніт-тестами) — 2026-07-07
+- [x] Matcher: `GET /v1/orders/{account}` (resting orders з remaining, тест у book.rs) + вкладка «Orders» з кнопкою Cancel — 2026-07-07
+- [x] Recent fills: relay `/v1/fills?account=` з JOIN relay_transactions (settlement_status, settled_at) + панель Onchain settlements з лінками на Arcscan — 2026-07-07
+- [x] AccountRisk: реальні margin used / ratio / maintenance / equity з позиції + oracle price; risk-метр з реальним відсотком — 2026-07-07
+- [x] PriceChart: реальні свічки з Pyth Benchmarks (TradingView shim, `benchmarks.pyth.network`), робочі таймфрейми 1m–D, автооновлення 30с — 2026-07-07
+- [x] Прибрано Demo-маркери: демо-книга, фейкові трейди, фейковий колатерал, фейкові 24h-статистики (тепер Pyth), фейковий баланс книги — 2026-07-07
 
 ### Фаза 2 — Keeper-сервіси (автономність протоколу)
 - [ ] Funding keeper: періодичний виклик applyFunding (зараз лише в `e2e-risk-arc-testnet.mjs`)
@@ -170,6 +170,17 @@
 **Гардкод-фікси по ходу:** PS 5.1 читає .ps1 без BOM як ANSI → скрипти тільки ASCII; Start-Process вимагає квотування аргументів з пробілами (шлях репо містить пробіли) і не приймає порожній ArgumentList.
 
 **Наступний крок:** Фаза 1 — реальні дані в UI.
+
+### 2026-07-07 — Ітерація: Фаза 1 закрита (реальні дані в UI)
+**Виконано:**
+- Matcher: `GET /v1/orders/{account}` — resting orders акаунта (side/quantity/remaining/limitPrice/expiry/reduceOnly), case-insensitive, тест. `i128_string` тепер pub(crate).
+- Relay: `GET /v1/market` (markPrice+publishTime з оракула, IMR/MMR з riskConfig, openInterest з проєкції); `/v1/fills` — фільтр `?account=` (maker або taker) + JOIN relay_transactions → settlement_status/settled_at.
+- Web: новий hook-модуль `useExchangeData.ts` (market/account/openOrders/accountFills + `deriveMetrics` — PnL, equity, margin used/maintenance, margin ratio, liq price для long/short; 4 юніт-тести). BottomPanel повністю переписаний (вкладки Positions/Orders з Cancel, панелі Recent fills + Onchain settlements з реальними статусами). AccountRisk — реальні метрики. PriceChart — свічки Pyth Benchmarks з робочими таймфреймами. MarketStrip — 24h change/high/low з Pyth, OI з relay, oracle age. OrderBook — чесні empty-стани і реальний bid/ask баланс. RecentTrades — без фейкового фолбеку, seed з matcher `/v1/fills`.
+- `config.ts`: дефолти через vite-проксі (`/matcher-api`, `/relay-api`, ws по location.host) + адреси контрактів з нового `ARC_TESTNET_DEPLOYMENT` у shared — web працює на localhost і LAN без env. **При редеплої SettlementEngine (Фаза 4) оновити ARC_TESTNET_DEPLOYMENT і manifest!**
+- OrderTicket: лимітна ціна слідує за mark до першого ручного редагування.
+- Перевірено: повний typecheck воркспейсу, rust 9/9, web 6/6, relay 5/5; UI наживо через preview (реальні числа в стрипі, графік рендериться, порожня книга чесна).
+
+**Наступний крок:** Фаза 2 — keeper-сервіси.
 
 ---
 

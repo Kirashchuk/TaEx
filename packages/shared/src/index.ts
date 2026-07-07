@@ -6,6 +6,17 @@ export const ARC_USDC = "0x3600000000000000000000000000000000000000" as Address;
 export const BTC_PERP_MARKET_ID =
   "0x4254432d50455250000000000000000000000000000000000000000000000000" as Hex;
 
+/** Contract addresses from deployments/arc-testnet/manifest.json — keep in sync on redeploys. */
+export const ARC_TESTNET_DEPLOYMENT = {
+  collateralVault: "0x9E675Faf4c29FC7323C2ea03aA5ff0EF0f64eCe0",
+  marketRegistry: "0xfB7fEA10464b5030b6Ccf80B7C9Cd3F325D12863",
+  riskConfig: "0x0e16b26530d6F837c3CD220Bb1d0180745877f56",
+  positionLedger: "0x68E69A18074A3578C383A4FcFfe3B04884c88Ab5",
+  insuranceFund: "0x67AdE14769B27Fc9b2798630b774F441879F2479",
+  oracleAdapter: "0x959672a0C03413D407a45E2612C03Ab9423C25fb",
+  settlementEngine: "0x3571bab2581D615f089e9131cDAfe15C39EDC091",
+} as const satisfies Record<string, Address>;
+
 export const arcTestnet = defineChain({
   id: ARC_CHAIN_ID,
   name: "Arc Testnet",

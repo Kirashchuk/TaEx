@@ -246,6 +246,7 @@ pub fn router(matcher: Matcher, risk_token: String) -> Router {
         .route("/v1/book", get(book))
         .route("/v1/fills", get(fills))
         .route("/v1/orders", post(place))
+        .route("/v1/orders/{account}", get(open_orders))
         .route("/v1/orders/{account}/{client_id}", delete(cancel))
         .route("/v1/risk/{account}", get(read_risk).put(update_risk))
         .route("/ws", get(ws))
@@ -290,6 +291,13 @@ async fn place(
     Json(order): Json<SignedOrder>,
 ) -> Result<Json<Vec<MatchFill>>, ApiError> {
     Ok(Json(state.matcher.lock().await.place(order)?))
+}
+
+async fn open_orders(
+    State(state): State<AppState>,
+    Path(account): Path<String>,
+) -> Json<Vec<crate::book::OpenOrder>> {
+    Json(state.matcher.lock().await.book.open_orders(&account))
 }
 
 async fn cancel(
