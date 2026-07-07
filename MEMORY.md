@@ -1,0 +1,181 @@
+# Templars Exchange (TaeX) — план запуску та журнал ітерацій
+
+Живий документ. Правила ведення:
+- Кожна ітерація: виконане позначати `[x]` і дублювати в «Журнал ітерацій» з датою.
+- Нові задачі, що виникають по ходу, — у «Backlog» або в відповідну фазу.
+- Не видаляти виконане — історія має лишатися.
+
+## Поточний стан (2026-07-06)
+
+**Працює:**
+- Контракти задеплоєні на Arc Testnet і e2e-верифіковані (`deployments/arc-testnet/manifest.json`): vault, registry, riskConfig, positionLedger, insuranceFund, oracleAdapter, settlementEngine. Ринок BTC-PERP, maxOracleAge=30s.
+- Rust matcher (`services/exchange`): CLOB price-time priority, STP, pre-trade risk, журнал SHA-256, HTTP+WS API (`/v1/book`, `/v1/fills`, `/v1/orders` POST/DELETE, `/v1/risk`).
+- Relay (`apps/relay-indexer`): settleFill з ідемпотентністю, receipt recovery; авто-discard протухлих філів (замість reconnect-петлі, що палила газ) — змерджено в main 2026-07-07 (04ddc36), relay перезапущено з новим кодом — фікс перевірено наживо (протухлий філ авто-discarded при replay, без витрат газу).
+- Indexer: проєкція подій у Postgres, `/v1/accounts`, `/v1/reconcile`, Prometheus-метрики.
+- Web (`apps/web`): підключення гаманця (wagmi), EIP-712 підпис ордерів, депозит/вивід колатералу, стрім книги/філів з matcher WS.
+- Живий оракул Pyth Hermes (`scripts/run-testnet-oracle-live.ps1`), публікація кожні 25с (~0.001 USDC/публікація ≈ 3.5 USDC/добу).
+- Газ: після торгової сесії 2026-07-07 — deployer ~0.21, relay ~0.24 USDC (оракул ~1.4 год запасу; моніторинг газу з Фази 0 досі критичний).
+- Живий торговий цикл підтверджено (2026-07-07): open+close 2 лоти BTC-PERP за цінами Pyth, reconcile чистий. Мінімальний нотіонал ринку $10 (незмінний), лот 0.0001 BTC, тік $0.01.
+- Модуль маркетмейкінгу (ADR-0005, розроблено 2026-07-07; ще НЕ задеплоєно і не запущено наживо): контракт `MakerVault` (LP-шари за NAV, 13 forge-тестів) + бот `apps/market-maker` (22 vitest) + `vault-ops.mjs` CLI + `DeployMakerVault.s.sol`. Див. «Фаза MM» нижче.
+
+**Не працює / відсутнє:**
+- Нижня панель UI (позиції, ордери, філи, сетлменти) — повністю хардкод демо-даних.
+- AccountRisk: для реального акаунта показує лише колатерал; margin used/ratio/maintenance — «—».
+- Графік — синтетичні свічки, не реальні дані.
+- Немає keeper-сервісів: funding і ліквідації виконувались лише e2e-скриптами вручну.
+- Cancel ордера в matcher БЕЗ автентифікації — будь-хто може скасувати чужий ордер.
+- Оракул — ручний PS-скрипт без супервізії; помре — сетлменти стануть (maxOracleAge=30s).
+- Немає моніторингу газу: оракул спалить баланс за ~7 годин і все зупиниться мовчки.
+- Сервіси запускаються вручну окремими процесами, немає єдиного запуску стеку.
+
+---
+
+## План запуску
+
+### Фаза 0 — Операційне розблокування (критичний шлях)
+- [x] Поповнити газ deployer + relay (зроблено 2026-07-06, ~0.99 USDC кожен)
+- [x] Єдиний скрипт запуску стеку: `scripts/start-stack.ps1` (Postgres → matcher → relay-indexer → oracle → web, health-чек кожного; `-SkipOracle/-SkipWeb/-Rebuild/-ForceOracle`), зупинка `scripts/stop-stack.ps1` — 2026-07-07
+- [x] Оракул як супервізований процес: `scripts/oracle-supervisor.mjs` — автоперезапуск з backoff (перевірено kill'ом publisher), лог публікацій `.runtime/oracle-supervisor.log`, стоп без рестарту при exit 2 (низький баланс) — 2026-07-07
+- [x] Моніторинг газу: `scripts/gas-status.mjs` (warn 0.30 / critical 0.05 USDC, exit 0/1/2), pre-flight у start-stack (оракул не стартує при critical без -ForceOracle), супервізор пише алерти в `.runtime/alerts.log` і стежить за балансом relay — 2026-07-07
+- [x] Порядок поповнення газу: `docs/runbooks/gas-refill.md` (faucet.circle.com вручну / переказ з 0xa16A…7637, пастки, суми, дії після поповнення) — 2026-07-07
+
+### Фаза 1 — Реальні дані в UI (щоб біржа виглядала і працювала як біржа)
+- [ ] BottomPanel: реальні позиції з relay `/v1/accounts/:address` (розмір, entry, mark, PnL, liq. price)
+- [ ] Matcher: endpoint GET відкритих ордерів акаунта (зараз нема) + вкладка «Orders» в UI з кнопкою Cancel
+- [ ] Recent fills: реальні дані з relay `/v1/fills` + статус on-chain сетлменту з `/v1/transactions/:fillId`
+- [ ] AccountRisk: реальні margin used / margin ratio / maintenance (дані є в risk snapshot matcher; або рахувати на клієнті з позиції + oracle price)
+- [ ] PriceChart: реальні свічки — агрегація філів у Postgres (OHLCV view) або історія Pyth Hermes
+- [ ] Прибрати «Demo» маркери там, де дані стали реальними
+
+### Фаза 2 — Keeper-сервіси (автономність протоколу)
+- [ ] Funding keeper: періодичний виклик applyFunding (зараз лише в `e2e-risk-arc-testnet.mjs`)
+- [ ] Liquidation keeper: моніторинг margin ratio всіх акаунтів → liquidate() при пробитті maintenance margin
+- [ ] Газовий бюджет keeper'ів: окремий облік витрат, включити в моніторинг газу з Фази 0
+- [ ] Сценарій bad debt: перевірити покриття insurance fund (зараз резерв 0.024 USDC — символічний)
+
+### Фаза MM — Маркетмейкінг-ваулт (ADR-0005, додано 2026-07-07)
+- [x] ADR-0005 (`docs/adr/0005-market-maker-vault.md`): MakerVault (LP-шари) + operator EOA + бот; альтернативи (bot-only, EIP-1271) і trust-модель зафіксовані
+- [x] Контракт `MakerVault.sol`: депозит/вивід за NAV (idle + equity оператора з `accountState`, кламп ≥0), `allocate` → `depositFor(operator)`, dead shares проти інфляційної атаки, ротація оператора лише з порожнім акаунтом; 13 forge-тестів зелені
+- [x] Бот `apps/market-maker`: драбина котирувань навколо оракула, inventory skew, бюджет маржі (matcher-гейт не бачить відкриті ордери — бот сам обмежує сукупну експозицію), post-only clamp, cancel/replace у вікні ≤5с після публікації, персист ордерів для cancel-при-рестарті, cancel-all при протухлому оракулі; 22 vitest + typecheck зелені
+- [x] Ops: `DeployMakerVault.s.sol`, `vault-ops.mjs` (status/deposit/withdraw/allocate/recall), `.env.example`, розділ в `docs/operations.md`
+- [ ] Згенерувати operator-keystore (`.runtime/keystores/`, патерн relay)
+- [ ] Задеплоїти MakerVault на Arc Testnet (потрібен газ deployer; зараз ~0.21 USDC — вистачить, деплой ~0.05) + внести адресу в manifest
+- [ ] Посіяти LP-депозит (джерело: 0xa16A…7637 ~40 USDC або faucet), allocate, запустити бота, перевірити котирування в книзі й один живий філ проти бота
+- [ ] Слідкувати за газом relay: кожен філ бота = ~0.008 USDC settleFill (пов'язано з моніторингом газу Фази 0)
+- [ ] (Опційно) LP-вкладка в web UI: deposit/withdraw/sharePrice
+- [ ] (Пізніше) EIP-1271 trading-акаунт для ваулта — разом з редеплоєм SettlementEngine під session keys (Фаза 4), прибирає кастодіальну діру operator-ключа
+
+### Фаза 3 — Безпека API (до відкриття за межі LAN — обов'язково)
+- [ ] Автентифікація cancel: вимагати підпис власника (EIP-712 cancel-message) або сесійний токен
+- [ ] Rate limiting на matcher `/v1/orders` (зараз необмежений)
+- [ ] Ревізія CORS/експозиції: matcher слухає 127.0.0.1, назовні — тільки через vite proxy; зафіксувати це як інваріант
+- [ ] Періодичний `/v1/reconcile` (cron) + алерт при mismatches
+
+### Фаза 4 — Повнота торгівлі
+- [ ] Market ордери (кнопка в UI існує, disabled; потрібна підтримка в matcher — IOC проти книги)
+- [ ] Post-only ордери
+- [ ] Trigger orders / TP-SL (вкладка в UI вже є)
+- [ ] Вибір відсотка алокації (25/50/75/100% — зараз декоративний)
+- [ ] **1-click trading: session key на 7 днів (per браузер+девайс)** — додано 2026-07-06 на запит користувача:
+  - [ ] Контракт: SignerRegistry (`approveSigner(sessionKey, expiry)` / `revokeSigner`) + перевірка в SettlementEngine: `recovered == account || registry.isApproved(account, recovered)`. Контракти immutable → потрібен редеплой SettlementEngine + перегрант ролей у vault/ledger + оновлення manifest (на testnet — ок).
+  - [ ] Matcher: `domain.rs::verify_inner` приймає підпис session key; реєстр делегацій живиться подіями SignerRegistry через indexer → risk-snapshot канал (аналогічно колатералу).
+  - [ ] Web: кнопка «Enable 1-click trading (7d)» → генерація ефемерного ключа (viem `generatePrivateKey`), приватний ключ у localStorage (це і дає прив'язку до браузера+девайса), одна tx `approveSigner`, далі ордери підписуються тихо без попапів гаманця. Показ залишку часу + кнопка Revoke.
+  - [ ] Безпека: session key НЕ може виводити кошти (withdraw іде напряму з гаманця у vault — не чіпаємо); при XSS-крадіжці ключа зловмисник може лише торгувати маржею до expiry/revoke. Задокументувати в threat-model.
+
+### Фаза 5 — Надійність і онбординг
+- [x] Верифікація всіх 7 контрактів у скані (arcscan.app = Blockscout) — зроблено 2026-07-07 (див. журнал). Після редеплою SettlementEngine (session keys / EIP-1271) — верифікувати заново.
+- [ ] Алерти на метрики: templars_indexer_lag_blocks, templars_relay_failed_total, relay_enabled
+- [ ] Бекап журналу matcher (`.runtime/matcher-final.jsonl`) + перевірена процедура відновлення
+- [ ] Інструкція для трейдерів: отримати testnet USDC (faucet), газ, депозит, перший ордер
+- [ ] Оформити або видалити tmp-скрипти: `apps/relay-indexer/scripts/live-trade-session.tmp.mjs`, `verify-onchain.tmp.mjs` (зараз untracked)
+- [ ] (Опційно) Другий ринок ETH-PERP
+- [ ] (Опційно) Хостинг за межами LAN — тільки після Фази 3
+
+---
+
+## Журнал ітерацій
+
+### 2026-07-06 — Ітерація 0: аналіз і план
+**Виконано:**
+- Повний аналіз кодової бази (контракти, matcher, relay/indexer, web, скрипти, docs).
+- Підтверджено поповнення газу: deployer 0.989, relay 0.992 USDC (блокер минулої сесії знято).
+- Створено цей план.
+
+**Знайдено нового:**
+- Cancel без автентифікації (діра, Фаза 3).
+- BottomPanel/PriceChart/частина AccountRisk — чистий хардкод (Фаза 1).
+- Funding/liquidation живуть лише в e2e-скриптах, keeper'ів немає (Фаза 2).
+- Немає GET-endpoint відкритих ордерів у matcher (Фаза 1).
+- Оракул спалює ~3.5 USDC/добу — поточного балансу на ~7 годин (Фаза 0).
+
+**Додано пізніше цього ж дня:** задача «1-click trading через session key на 7 днів» (Фаза 4) — запит користувача; вимагає редеплою SettlementEngine, бо і контракт, і matcher жорстко звіряють підпис з `order.account`.
+
+**Наступний крок:** Фаза 0 — єдиний запуск стеку + супервізія оракула + моніторинг газу.
+
+### 2026-07-07 — Ітерація: relay більше не палить газ на протухлих філах
+**Виконано:**
+- `apps/relay-indexer/src/relay.ts::onFill`: перед claim — якщо `min(maker.expiry, taker.expiry) <= now`, рядок у relay_transactions позначається `discarded` з помилкою `settlement deadline <N> expired before submission`, settleFill не викликається. Раніше кожен WS-reconnect повторно сабмітив протухлий філ зі статусу 'failed', SettlementEngine ревертив — 2026-07-06 так згоріло ~0.002 USDC, зупиняли вручну через `UPDATE status='discarded'`.
+- Юніт-тести в `relay.test.ts` (фейкова БД + фейковий контракт): протухлий філ → discarded без claim і без settleFill; свіжий філ → сабмітиться і підтверджується. `pnpm --filter @templars/relay-indexer test` — 5/5 зелені, typecheck чистий.
+- Змерджено в main (04ddc36) і запушено на origin 2026-07-07; разом пішов і незапушений коміт 9de3c6a (oracle/LAN).
+- Relay перезапущено 2026-07-07 ~10:44 (він взагалі не працював після інциденту 06.07 23:44): збілджено dist, запущено `node dist/main.js` з env з `.runtime/stack.env`, логи `.runtime/relay-final5.*`. Health/ready ок, relayEnabled=true. Перевірка в БД: протухлий філ з інциденту авто-discarded з помилкою `settlement deadline … expired before submission`, підсумок relay_transactions: 3 confirmed / 7 discarded, жодного failed. Err-лог порожній — reconnect-петлі немає.
+- Помічено: oracle-процес не знайдено серед запущених (останні записи в oracle-live4-логах — 07.07 ~10:35); якщо оракул мертвий, нові сетлменти впадуть по maxOracleAge=30s. Це Фаза 0 (супервізія оракула).
+
+### 2026-07-07 — Ітерація: перший повний живий торговий цикл на цінах Pyth
+**Виконано:**
+- Повний цикл на Arc Testnet: депозити 0.70 USDC × 2 трейдери → open 2 лоти (0.0002 BTC) @ $63,124.70 (жива ціна Pyth, seq ~105) → close reduce-only за тією ж ціною → reconcile ok, vault solvent. Обидва сетлменти через relay (matchSequence 7 і 8). Комісії ~0.0088 USDC/трейдер пішли в insurance fund.
+- Діагностовано ланцюг ревертів settleFill (симуляції + debug_traceTransaction + бісекція мутаціями):
+  1) `OracleInvalid` — сетлмент приземлився через 80с після публікації (RPC-тротлінг при 1с-полінгу; ліки: полінг 3с + retry-вікна);
+  2) `InvalidFill` — кількість не кратна lotSize=1e14 (0.0001 BTC);
+  3) `InvalidFill` — **нотіонал < $10**: `NOTIONAL_SCALE=1e30` (нотіонал в atomic USDC), `market.minNotional=1e7=$10` — і він НЕзмінний (MarketRegistry не має updateMarket). Один лот @ ~$63k = $6.3 < $10 → мінімум 2 лоти.
+- Матчер приймає ордери лише при risk-снапшоті ≤5с (updatedAt = publishTime оракула) → розміщення тільки у вікні ~4с після публікації; у скрипті — retry-петля.
+- Маржа: тимчасово IMR 5%/MMR 3% (setConfig 0xac2d7a97…) щоб 2 лоти влізли в депозити, після закриття повернуто 10%/6% (0x9d162f23…).
+- Стан: oracle live (25с), relay 0.236, deployer 0.211 (~1.4 год оракула), UI на http://192.168.110.26:5173.
+
+**Знайдено нового:**
+- Мінімальний торговий розмір ринку: 2 лоти ≈ $12.6+ нотіоналу, маржа при 10% IMR ≈ 1.28 USDC + комісії — фактичний мінімальний депозит трейдера ~1.4 USDC (Фаза 5, онбординг-інструкція).
+- Вікно прийому ордерів 4с (снапшот ≤5с при оракулі кожні 25с) — для UI-трейдингу це буде постійний біль; вартує або частіший оракул, або пом'якшення порога в matcher (Фаза 1/4).
+
+### 2026-07-07 — Ітерація: модуль маркетмейкінг-ваулта (розробка)
+**Виконано:**
+- ADR-0005: обраний дизайн — MakerVault-контракт + operator EOA + off-chain бот. Ключове обмеження: і matcher, і SettlementEngine вимагають `ecrecover == order.account` → торговий акаунт мусить бути EOA; контрактний акаунт (EIP-1271) відкладено до редеплою SettlementEngine (синергія з session keys Фази 4).
+- `contracts/src/MakerVault.sol` + 13 тестів (`MakerVault.t.sol`), повний сьют контрактів 27/27. NAV читається з `SettlementEngine.accountState(operator)` — при протухлому оракулі депозити/виводи fail-closed.
+- `apps/market-maker` (новий workspace-пакет): чиста логіка `quoting.ts`/`reconcile.ts`/`inventory.ts` покрита 22 тестами; `main.ts` — цикл 2с (публічний RPC тротлить 1с-полінг), розміщення тільки у вікні свіжості risk-снапшота, expiry-renew до протухання (протухлі ордери в книзі НЕ вмирають і генерують discard-філи), STP matcher'а робить двобічне котирування безпечним.
+- Ops: деплой-скрипт, CLI `vault-ops.mjs`, `.env.example`, розділ у `docs/operations.md`. `pnpm typecheck` і всі тести воркспейсу зелені.
+
+**Знайдено нового:**
+- Matcher-гейт маржі ігнорує відкриті ордери → без власного бюджету експозиції бот міг би генерувати філи, що ревертяться по `InsufficientMargin` і палять газ relay (враховано в боті).
+- `CollateralVault.depositFor` дозволяє контракту фундувати чужий exchange-акаунт — це і є легальний місток LP-коштів до operator EOA; зворотний шлях — `withdraw(amount, makerVault)` від оператора.
+
+**Наступний крок:** Фаза MM — keystore оператора, деплой, LP-посів, живий запуск бота (див. чекбокси фази).
+
+### 2026-07-07 — Ітерація: верифікація контрактів у скані
+**Виконано:**
+- Усі 7 контрактів верифіковано на arcscan.app і підтверджено незалежно через API сканера (`is_verified=true`): SettlementEngine, CollateralVault, MarketRegistry, RiskConfig, PositionLedger, InsuranceFund, TestnetOracleAdapter.
+- Метод: `forge verify-contract --verifier blockscout --verifier-url https://testnet.arcscan.app/api/`. Компілятор `v0.8.30+commit.73712a01`, optimizer on / runs=20000, via_ir — підхоплюються з `contracts/foundry.toml` (запуск із `--root contracts`).
+- Constructor-аргументи взято з broadcast-файлу деплою (`contracts/broadcast/DeployArcPerp.s.sol/5042002/run-latest.json`), ABI-кодовано через `cast abi-encode`. Аргументи звірені з on-chain (deployer/усі ролі 0x72CA…74A3E, relay 0xA3d8…3F9B, USDC 0x3600…0000, oracle floor 1e17).
+
+**Знайдено нового:**
+- arcscan.app — інстанс **Blockscout** (є `/api/v2/smart-contracts/…` і Etherscan-сумісний `/api?module=contract`). Верифікація через forge працює без API-ключа.
+
+### 2026-07-07 — Ітерація: Фаза 0 закрита (операційне розблокування)
+**Виконано:**
+- `scripts/start-stack.ps1` / `stop-stack.ps1`: єдиний запуск Postgres → matcher → relay-indexer → oracle → web з health-чеком кожної стадії, PID-трекінг у `.runtime/stack-pids.json`. Перевірено наживо (стек піднято `-SkipOracle`, всі health зелені; web на http://192.168.110.26:5173).
+- `scripts/oracle-supervisor.mjs`: супервізія publisher'а — автоперезапуск з експоненційним backoff (перевірено: kill publisher → рестарт за 5с), таймстемпований лог публікацій, стоп БЕЗ рестарту при exit 2 (баланс < ORACLE_MIN_BALANCE_WEI, дефолт піднято до 0.05 USDC), моніторинг балансу relay кожні 5 хв з алертом у `.runtime/alerts.log`.
+- `scripts/gas-status.mjs`: перевірка балансів deployer/relay через plain JSON-RPC (без залежностей), пороги GAS_WARN_WEI=0.30/GAS_STOP_WEI=0.05 USDC, exit 0/1/2; вбудовано як pre-flight оракула в start-stack. `pnpm gas:status`.
+- `docs/runbooks/gas-refill.md`: процедура поповнення (faucet вручну, переказ від користувача), пастки Arc (газ з ERC-20 балансу, estimateGas, спільний nonce deployer), рекомендовані суми. operations.md оновлено.
+- Смоук оракула наживо: 2 публікації (seq 180–181, gasUsed ~47.9k) + рестарт-тест; потім зупинено для економії газу.
+
+**Стан газу:** deployer 0.136, relay 0.236 USDC — обидва у warning. Оракул на добу роботи потребує ~4 USDC: **потрібне ручне поповнення користувачем** (runbook готовий).
+
+**Гардкод-фікси по ходу:** PS 5.1 читає .ps1 без BOM як ANSI → скрипти тільки ASCII; Start-Process вимагає квотування аргументів з пробілами (шлях репо містить пробіли) і не приймає порожній ArgumentList.
+
+**Наступний крок:** Фаза 1 — реальні дані в UI.
+
+---
+
+## Backlog / на потім
+- Circle faucet API з bearer-токеном — автоматизація поповнення газу (токена ні в кого немає; дослідити, чи можна отримати).
+- Повна нода `circlefin/arc-node` замість публічного RPC (див. docs/architecture-stack.md) — контроль RPC і failover.
+- Історія funding-платежів у UI (панель settlements).
+- Мобільна верстка терміналу.
+- CI: e2e-регресія проти Arc Testnet (зараз e2e — ручні скрипти).
