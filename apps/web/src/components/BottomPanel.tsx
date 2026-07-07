@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useAccount } from "wagmi";
+import { cancelTypes, orderDomain } from "@templars/shared";
+import { useAccount, useSignTypedData } from "wagmi";
+import { settlementEngineAddress } from "../config";
 import {
   cancelOrder,
   deriveMetrics,
@@ -17,6 +19,7 @@ const USDC = 1e6;
 
 export function BottomPanel() {
   const { address } = useAccount();
+  const { signTypedDataAsync } = useSignTypedData();
   const [tab, setTab] = useState<"positions" | "orders">("positions");
   const [cancelStatus, setCancelStatus] = useState("");
   const queryClient = useQueryClient();
@@ -32,7 +35,15 @@ export function BottomPanel() {
     if (!address) return;
     try {
       setCancelStatus(`Cancelling ${order.clientOrderId.slice(0, 10)}…`);
-      await cancelOrder(address, order.clientOrderId);
+      // cancels are owner-authenticated: the matcher verifies this EIP-712 signature
+      const timestamp = Math.floor(Date.now() / 1000);
+      const signature = await signTypedDataAsync({
+        domain: orderDomain(settlementEngineAddress),
+        types: cancelTypes,
+        primaryType: "CancelOrder",
+        message: { account: address, clientOrderId: order.clientOrderId as `0x${string}`, timestamp: BigInt(timestamp) },
+      });
+      await cancelOrder(address, order.clientOrderId, timestamp, signature);
       setCancelStatus("Order cancelled.");
       await queryClient.invalidateQueries({ queryKey: ["openOrders", address] });
     } catch (error) {

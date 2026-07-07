@@ -24,6 +24,12 @@ async fn main() -> anyhow::Result<()> {
         "RISK_API_TOKEN must be at least 32 characters"
     );
     let address: SocketAddr = bind.parse().context("MATCHER_BIND must be host:port")?;
+    // Exposure invariant (docs/threat-model.md): the matcher stays on loopback; the LAN
+    // reaches it only through the web proxy. Refuse anything else unless explicitly forced.
+    anyhow::ensure!(
+        address.ip().is_loopback() || env::var("MATCHER_ALLOW_NONLOCAL").as_deref() == Ok("1"),
+        "MATCHER_BIND {address} is not loopback; set MATCHER_ALLOW_NONLOCAL=1 to override"
+    );
     let matcher = Matcher::open(&verifying_contract, journal_path)?;
     let listener = tokio::net::TcpListener::bind(address).await?;
     info!(%address, "matcher listening");

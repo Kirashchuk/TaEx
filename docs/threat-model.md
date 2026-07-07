@@ -31,3 +31,17 @@ Boundaries: untrusted browser/wallet; public API; centralized matcher/risk proce
 
 No external audit, economic review, production oracle, HSM/multisig, legal access policy, or committed liquidity is included. Centralized matcher availability and fairness remain operator trust. Testnet USDC has no monetary value but contract defects still invalidate technical evidence.
 
+
+## Network exposure invariant (Phase 3)
+
+The only listener allowed on non-loopback interfaces is the web dev server (port 5173). The matcher (8080) and relay/indexer API (8787) bind `127.0.0.1` and are reached from browsers exclusively through the vite proxy (`/matcher-api`, `/matcher-ws`, `/relay-api`), which keeps every browser call same-origin:
+
+- the matcher **refuses to start** on a non-loopback `MATCHER_BIND` unless `MATCHER_ALLOW_NONLOCAL=1` is set explicitly;
+- the relay API binds `API_HOST` (default `127.0.0.1`);
+- matcher CORS is an allowlist (`MATCHER_CORS_ORIGINS`, default local dev origins) instead of permissive.
+
+API hardening on the matcher:
+
+- **Cancel authentication**: `DELETE /v1/orders/{account}/{clientOrderId}` requires an EIP-712 `CancelOrder(account, clientOrderId, timestamp)` signature by the order owner; the timestamp must be within ±120 s, which bounds replay to a window in which the order is already gone.
+- **Rate limiting**: token buckets per account plus a global bucket on order placement and cancels (`RATE_LIMIT_ORDERS_PER_SEC`/`_BURST`, `RATE_LIMIT_GLOBAL_PER_SEC`/`_BURST`); the matcher sits behind the single-origin proxy, so source IPs are not a usable key.
+- **Reconciliation cron**: the keeper polls `GET /v1/reconcile` every `RECONCILE_INTERVAL_SECONDS` (default 10 min) and writes an alert to `.runtime/alerts.log` on any projection/on-chain mismatch.

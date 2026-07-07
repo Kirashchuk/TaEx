@@ -46,6 +46,7 @@ const fundingInterval = intEnv("FUNDING_INTERVAL_SECONDS", 3_600, 300, 86_400);
 const liquidationInterval = intEnv("LIQUIDATION_INTERVAL_SECONDS", 20, 5, 600);
 const telemetryInterval = intEnv("TELEMETRY_INTERVAL_SECONDS", 300, 60, 3_600);
 const premiumSampleInterval = intEnv("PREMIUM_SAMPLE_SECONDS", 60, 10, 600);
+const reconcileInterval = intEnv("RECONCILE_INTERVAL_SECONDS", 600, 60, 86_400);
 const minKeeperBalanceWei = BigInt(process.env.KEEPER_MIN_BALANCE_WEI ?? "10000000000000000"); // 0.01 USDC
 const gas = { gasPrice: BigInt(process.env.KEEPER_GAS_PRICE_WEI ?? "21000000000") };
 const WAD = 10n ** 18n;
@@ -93,6 +94,7 @@ void premiumLoop();
 void fundingLoop();
 void liquidationLoop();
 void telemetryLoop();
+void reconcileLoop();
 
 async function premiumLoop() {
   while (!stopping) {
@@ -231,6 +233,28 @@ async function telemetryLoop() {
       logError("telemetry failed", error);
     }
     await sleep(telemetryInterval * 1_000);
+  }
+}
+
+async function reconcileLoop() {
+  // Phase 3: periodic projection audit — any mismatch between Postgres projections and
+  // on-chain state is an alert-worthy incident (docs/operations.md, incident actions).
+  let alerted = false;
+  while (!stopping) {
+    await sleep(reconcileInterval * 1_000);
+    try {
+      const result = await fetch(`${relayUrl}/v1/reconcile`).then((r) => r.json());
+      if (result.ok) {
+        if (alerted) log("reconcile", { recovered: true });
+        alerted = false;
+        log("reconcile", { ok: true });
+      } else if (!alerted) {
+        alerted = true;
+        alert(`reconcile mismatches detected: ${JSON.stringify(result.mismatches).slice(0, 500)}`);
+      }
+    } catch (error) {
+      logError("reconcile failed", error);
+    }
   }
 }
 

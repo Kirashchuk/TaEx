@@ -64,6 +64,14 @@ export const orderTypes = {
   ],
 } as const;
 
+export const cancelTypes = {
+  CancelOrder: [
+    { name: "account", type: "address" },
+    { name: "clientOrderId", type: "bytes32" },
+    { name: "timestamp", type: "uint256" },
+  ],
+} as const;
+
 export function orderDomain(verifyingContract: Address) {
   return {
     name: "Templars Exchange",

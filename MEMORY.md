@@ -66,10 +66,10 @@
 - [ ] (Пізніше) EIP-1271 trading-акаунт для ваулта — разом з редеплоєм SettlementEngine під session keys (Фаза 4), прибирає кастодіальну діру operator-ключа
 
 ### Фаза 3 — Безпека API (до відкриття за межі LAN — обов'язково)
-- [ ] Автентифікація cancel: вимагати підпис власника (EIP-712 cancel-message) або сесійний токен
-- [ ] Rate limiting на matcher `/v1/orders` (зараз необмежений)
-- [ ] Ревізія CORS/експозиції: matcher слухає 127.0.0.1, назовні — тільки через vite proxy; зафіксувати це як інваріант
-- [ ] Періодичний `/v1/reconcile` (cron) + алерт при mismatches
+- [x] Автентифікація cancel: EIP-712 `CancelOrder(account,clientOrderId,timestamp)`, вікно ±120с; matcher верифікує підпис власника (golden-vector тест проти ethers), web підписує через wagmi — 2026-07-08
+- [x] Rate limiting matcher: token bucket per-account + глобальний на place і cancel (5/с burst 10, 50/с burst 100; env-конфіг), 429 — 2026-07-08
+- [x] Ревізія CORS/експозиції: matcher відмовляється стартувати на non-loopback без MATCHER_ALLOW_NONLOCAL=1; relay API біндиться на 127.0.0.1 (був 0.0.0.0 — діру закрито!); CORS permissive → allowlist; інваріант зафіксовано в threat-model.md — 2026-07-08
+- [x] Періодичний reconcile: цикл у keeper кожні 10 хв + алерт у alerts.log при mismatches — 2026-07-08
 
 ### Фаза 4 — Повнота торгівлі
 - [ ] Market ордери (кнопка в UI існує, disabled; потрібна підтримка в matcher — IOC проти книги)
@@ -194,6 +194,16 @@
 **Не зроблено (свідомо):** живий ліквідаційний дриль (потребує оракул + недомаржинована позиція ≈ 0.05+ USDC газу) — відкладено до поповнення газу користувачем; логіка liquidate() доведена раніше в e2e-risk-arc-testnet.mjs, keeper викликає той самий метод.
 
 **Наступний крок:** Фаза 3 — безпека API.
+
+### 2026-07-08 — Ітерація: Фаза 3 закрита (безпека API)
+**Виконано:**
+- Cancel-автентифікація: `SignedCancel` + `verify_cancel`/`cancel_digest` у domain.rs (typehash `CancelOrder(address account,bytes32 clientOrderId,uint256 timestamp)`, той самий EIP-712 домен що й ордери); DELETE тепер вимагає JSON body `{timestamp, signature}`. Golden-вектор згенеровано ethers.js і закріплено в тесті — digest збігається байт-в-байт. Web: cancel підписується через wagmi signTypedData (`cancelTypes` у shared).
+- Rate limiting: `RateLimiter` (token bucket per-account + глобальний, prune при 10k ключів) на place/cancel; ліміти з env. Причина ключа "account, не IP": за vite-проксі всі запити з 127.0.0.1.
+- Експозиція: **relay API слухав 0.0.0.0 — закрито** (hostname 127.0.0.1, override API_HOST); matcher ensure loopback bind (override MATCHER_ALLOW_NONLOCAL=1); CORS matcher permissive → allowlist (MATCHER_CORS_ORIGINS, дефолт локальні dev-origins). Інваріант описано в threat-model.md («Network exposure invariant»).
+- Reconcile-cron: у keeper.mjs (RECONCILE_INTERVAL_SECONDS=600), алерт при mismatches, лог recovered.
+- Живі перевірки на запущеному стеку: сміттєвий підпис → 401; без body → 415; burst 15 cancel → 429; Origin evil.example → без ACAO; Origin 127.0.0.1:5173 → ACAO ок; netstat: relay тільки 127.0.0.1:8787. Rust 13/13 (нові: digest-вектор, verify_cancel вікно+підробка, rate limiter, API 401), web 6/6, relay 5/5.
+
+**Наступний крок:** Фаза 4 — повнота торгівлі (market/post-only/TP-SL/алокація/1-click session keys).
 
 ---
 

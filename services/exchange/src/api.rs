@@ -1,6 +1,6 @@
 use crate::{
     book::{BookError, BookSnapshot, OrderBook},
-    domain::{MatchFill, OrderVerifier, RiskSnapshot, SignedOrder, VerifiedOrder},
+    domain::{MatchFill, OrderVerifier, RiskSnapshot, SignedCancel, SignedOrder, VerifiedOrder},
     journal::{Journal, JournalRecord},
 };
 use anyhow::{Context, Result};
@@ -10,7 +10,7 @@ use axum::{
         Path, State, WebSocketUpgrade,
         ws::{Message, WebSocket},
     },
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::{delete, get, post},
 };
@@ -18,12 +18,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
+    env,
     path::PathBuf,
     sync::Arc,
+    time::Instant,
 };
 use thiserror::Error;
 use tokio::sync::{Mutex, broadcast};
-use tower_http::{cors::CorsLayer, trace::TraceLayer};
+use tower_http::{
+    cors::{Any, CorsLayer},
+    trace::TraceLayer,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "camelCase")]
@@ -46,6 +51,8 @@ pub enum ApiError {
     DuplicateNonce,
     #[error("unauthorized")]
     Unauthorized,
+    #[error("rate limit exceeded")]
+    RateLimited,
     #[error("order book: {0}")]
     Book(#[from] BookError),
     #[error("journal: {0}")]
@@ -59,12 +66,78 @@ impl IntoResponse for ApiError {
                 StatusCode::UNPROCESSABLE_ENTITY
             }
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
+            Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,
             Self::Book(BookError::OrderNotFound) => StatusCode::NOT_FOUND,
             Self::Book(BookError::DuplicateOrder) => StatusCode::CONFLICT,
             Self::Journal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
         (status, Json(json!({"error": self.to_string()}))).into_response()
     }
+}
+
+/// Token-bucket limiter keyed by account (plus one global bucket under the empty key).
+/// The matcher sits behind the web proxy, so every request shares a source IP —
+/// accounts are the only meaningful rate-limit key.
+pub struct RateLimiter {
+    per_second: f64,
+    burst: f64,
+    global_per_second: f64,
+    global_burst: f64,
+    buckets: HashMap<String, (f64, Instant)>,
+}
+
+impl RateLimiter {
+    pub fn from_env() -> Self {
+        Self {
+            per_second: env_f64("RATE_LIMIT_ORDERS_PER_SEC", 5.0),
+            burst: env_f64("RATE_LIMIT_ORDERS_BURST", 10.0),
+            global_per_second: env_f64("RATE_LIMIT_GLOBAL_PER_SEC", 50.0),
+            global_burst: env_f64("RATE_LIMIT_GLOBAL_BURST", 100.0),
+            buckets: HashMap::new(),
+        }
+    }
+
+    pub fn check(&mut self, account: &str) -> Result<(), ApiError> {
+        if self.buckets.len() > 10_000 {
+            let now = Instant::now();
+            self.buckets
+                .retain(|_, (_, last)| now.duration_since(*last).as_secs() < 600);
+        }
+        let (global_rate, global_burst) = (self.global_per_second, self.global_burst);
+        if !Self::take(&mut self.buckets, "", global_rate, global_burst) {
+            return Err(ApiError::RateLimited);
+        }
+        let (rate, burst) = (self.per_second, self.burst);
+        if !Self::take(&mut self.buckets, &account.to_lowercase(), rate, burst) {
+            return Err(ApiError::RateLimited);
+        }
+        Ok(())
+    }
+
+    fn take(
+        buckets: &mut HashMap<String, (f64, Instant)>,
+        key: &str,
+        rate: f64,
+        burst: f64,
+    ) -> bool {
+        let now = Instant::now();
+        let (tokens, last) = buckets.entry(key.to_owned()).or_insert((burst, now));
+        *tokens = (*tokens + now.duration_since(*last).as_secs_f64() * rate).min(burst);
+        *last = now;
+        if *tokens >= 1.0 {
+            *tokens -= 1.0;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+fn env_f64(name: &str, fallback: f64) -> f64 {
+    env::var(name)
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(fallback)
 }
 
 pub struct Matcher {
@@ -168,6 +241,23 @@ impl Matcher {
         Ok(fills)
     }
 
+    pub fn cancel_signed(&mut self, cancel: SignedCancel) -> Result<(), ApiError> {
+        if let Err(error) = self.verifier.verify_cancel(&cancel, 120) {
+            let _ = self.journal.append(
+                "cancel",
+                serde_json::to_value(&cancel).unwrap_or(Value::Null),
+                "rejected-signature",
+            );
+            return Err(match error {
+                crate::domain::DomainError::Expired => {
+                    ApiError::Validation("cancel timestamp outside the allowed window".to_owned())
+                }
+                _ => ApiError::Unauthorized,
+            });
+        }
+        self.cancel(&cancel.account, &cancel.client_order_id)
+    }
+
     pub fn cancel(&mut self, account: &str, client_order_id: &str) -> Result<(), ApiError> {
         let payload = json!({"account":account,"clientOrderId":client_order_id});
         if !self.book.has_order(account, client_order_id) {
@@ -233,12 +323,14 @@ impl Matcher {
 pub struct AppState {
     matcher: Arc<Mutex<Matcher>>,
     risk_token: Arc<str>,
+    limiter: Arc<Mutex<RateLimiter>>,
 }
 
 pub fn router(matcher: Matcher, risk_token: String) -> Router {
     let state = AppState {
         matcher: Arc::new(Mutex::new(matcher)),
         risk_token: Arc::from(risk_token),
+        limiter: Arc::new(Mutex::new(RateLimiter::from_env())),
     };
     Router::new()
         .route("/health", get(health))
@@ -250,9 +342,24 @@ pub fn router(matcher: Matcher, risk_token: String) -> Router {
         .route("/v1/orders/{account}/{client_id}", delete(cancel))
         .route("/v1/risk/{account}", get(read_risk).put(update_risk))
         .route("/ws", get(ws))
-        .layer(CorsLayer::permissive())
+        .layer(cors_layer())
         .layer(TraceLayer::new_for_http())
         .with_state(state)
+}
+
+/// Exposure invariant: the matcher binds to loopback and browsers reach it through the
+/// web proxy (same-origin). Direct cross-origin access is limited to the local dev origins
+/// unless MATCHER_CORS_ORIGINS overrides the list.
+fn cors_layer() -> CorsLayer {
+    let origins: Vec<HeaderValue> = env::var("MATCHER_CORS_ORIGINS")
+        .unwrap_or_else(|_| "http://127.0.0.1:5173,http://localhost:5173".to_owned())
+        .split(',')
+        .filter_map(|origin| origin.trim().parse().ok())
+        .collect();
+    CorsLayer::new()
+        .allow_origin(origins)
+        .allow_methods(Any)
+        .allow_headers(Any)
 }
 
 async fn health(State(state): State<AppState>) -> Json<Value> {
@@ -290,6 +397,7 @@ async fn place(
     State(state): State<AppState>,
     Json(order): Json<SignedOrder>,
 ) -> Result<Json<Vec<MatchFill>>, ApiError> {
+    state.limiter.lock().await.check(&order.account)?;
     Ok(Json(state.matcher.lock().await.place(order)?))
 }
 
@@ -300,11 +408,25 @@ async fn open_orders(
     Json(state.matcher.lock().await.book.open_orders(&account))
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CancelBody {
+    timestamp: u64,
+    signature: String,
+}
+
 async fn cancel(
     State(state): State<AppState>,
     Path((account, client_id)): Path<(String, String)>,
+    Json(body): Json<CancelBody>,
 ) -> Result<StatusCode, ApiError> {
-    state.matcher.lock().await.cancel(&account, &client_id)?;
+    state.limiter.lock().await.check(&account)?;
+    state.matcher.lock().await.cancel_signed(SignedCancel {
+        account,
+        client_order_id: client_id,
+        timestamp: body.timestamp,
+        signature: body.signature,
+    })?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -389,6 +511,45 @@ mod tests {
             matcher,
             "test-risk-token-with-at-least-32-characters".to_owned(),
         )
+    }
+
+    #[tokio::test]
+    async fn cancel_requires_valid_owner_signature() {
+        // fresh timestamp so the expiry window passes and the signature check is exercised
+        let body = format!(
+            r#"{{"timestamp":{},"signature":"0x{}"}}"#,
+            crate::domain::unix_time(),
+            "11".repeat(65),
+        );
+        let response = test_router()
+            .oneshot(
+                Request::delete(
+                    "/v1/orders/0x14791697260E4c9A71f18484C9f997B308e59325/0x0000000000000000000000000000000000000000000000000000000000000042",
+                )
+                .header("content-type", "application/json")
+                .body(Body::from(body))
+                .expect("request"),
+            )
+            .await
+            .expect("response");
+        // garbage signature must be rejected before the book is even consulted
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[test]
+    fn rate_limiter_enforces_burst_and_refill() {
+        let mut limiter = RateLimiter {
+            per_second: 1.0,
+            burst: 2.0,
+            global_per_second: 100.0,
+            global_burst: 100.0,
+            buckets: HashMap::new(),
+        };
+        assert!(limiter.check("0xAA").is_ok());
+        assert!(limiter.check("0xaa").is_ok()); // case-insensitive key
+        assert!(matches!(limiter.check("0xAA"), Err(ApiError::RateLimited)));
+        // an unrelated account still has its own budget
+        assert!(limiter.check("0xBB").is_ok());
     }
 
     #[tokio::test]

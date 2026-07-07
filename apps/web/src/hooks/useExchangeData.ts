@@ -152,8 +152,17 @@ export function deriveMetrics(account: AccountInfo | undefined, market: MarketIn
   return { sizeBtc, entryPrice, markPrice, collateralUsdc, unrealizedPnl, equity, notional, marginUsed, maintenanceMargin, marginRatio, liquidationPrice };
 }
 
-export async function cancelOrder(account: string, clientOrderId: string): Promise<void> {
-  const response = await fetch(`${matcherUrl}/v1/orders/${account}/${clientOrderId}`, { method: "DELETE" });
+export async function cancelOrder(
+  account: string,
+  clientOrderId: string,
+  timestamp: number,
+  signature: string,
+): Promise<void> {
+  const response = await fetch(`${matcherUrl}/v1/orders/${account}/${clientOrderId}`, {
+    method: "DELETE",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ timestamp, signature }),
+  });
   if (!response.ok && response.status !== 404) {
     const body = (await response.json().catch(() => ({}))) as { error?: string };
     throw new Error(body.error ?? `cancel failed (${response.status})`);

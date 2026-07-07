@@ -112,7 +112,9 @@ app.get("/v1/reconcile", async (c) => {
   return c.json({ ok: mismatches.length === 0, mismatches });
 });
 
-const server = serve({ fetch: app.fetch, port: config.apiPort });
+// Exposure invariant (docs/threat-model.md): the relay API stays on loopback; the LAN
+// reaches it only through the web proxy. Override with API_HOST for controlled setups.
+const server = serve({ fetch: app.fetch, port: config.apiPort, hostname: process.env.API_HOST ?? "127.0.0.1" });
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => {
     abort.abort();

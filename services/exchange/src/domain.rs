@@ -52,6 +52,18 @@ pub struct MatchFill {
     pub match_sequence: u64,
 }
 
+/// Owner-signed cancel request (Phase 3: cancel authentication).
+/// The timestamp bounds replay: a stolen cancel signature is only valid for
+/// `max_skew` seconds and only for one client order id.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SignedCancel {
+    pub account: String,
+    pub client_order_id: String,
+    pub timestamp: u64,
+    pub signature: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct RiskSnapshot {
@@ -182,6 +194,48 @@ impl OrderVerifier {
         })
     }
 
+    pub fn verify_cancel(&self, cancel: &SignedCancel, max_skew_secs: u64) -> Result<(), DomainError> {
+        let now = unix_time();
+        if cancel.timestamp > now.saturating_add(max_skew_secs)
+            || cancel.timestamp < now.saturating_sub(max_skew_secs)
+        {
+            return Err(DomainError::Expired);
+        }
+        let digest = self.cancel_digest(cancel)?;
+        let signature =
+            Signature::from_str(&cancel.signature).map_err(|_| DomainError::InvalidHex)?;
+        let recovered = signature
+            .recover(digest)
+            .map_err(|_| DomainError::InvalidSignature)?;
+        let expected = Address::from_str(&cancel.account).map_err(|_| DomainError::InvalidHex)?;
+        if recovered != expected {
+            return Err(DomainError::InvalidSignature);
+        }
+        Ok(())
+    }
+
+    pub fn cancel_digest(&self, cancel: &SignedCancel) -> Result<H256, DomainError> {
+        let account = Address::from_str(&cancel.account).map_err(|_| DomainError::InvalidHex)?;
+        let client_id = parse_h256(&cancel.client_order_id)?;
+        let cancel_typehash = H256::from(keccak256(
+            "CancelOrder(address account,bytes32 clientOrderId,uint256 timestamp)",
+        ));
+        let struct_hash = H256::from(keccak256(encode(&[
+            Token::FixedBytes(cancel_typehash.as_bytes().to_vec()),
+            Token::Address(account),
+            Token::FixedBytes(client_id.as_bytes().to_vec()),
+            Token::Uint(U256::from(cancel.timestamp)),
+        ])));
+        Ok(H256::from(keccak256(
+            [
+                &[0x19, 0x01][..],
+                self.domain_separator.as_bytes(),
+                struct_hash.as_bytes(),
+            ]
+            .concat(),
+        )))
+    }
+
     pub fn order_digest(&self, order: &SignedOrder) -> Result<H256, DomainError> {
         let account = Address::from_str(&order.account).map_err(|_| DomainError::InvalidHex)?;
         let market = parse_h256(&order.market_id)?;
@@ -269,6 +323,58 @@ mod tests {
             format!("{digest:#x}"),
             "0x21fc0b6a120535e30135dc885bf7f87bebcadc66a9448e2df8c042e05c81501e"
         );
+    }
+
+    fn vector_cancel() -> SignedCancel {
+        // Generated with ethers.js signTypedData against the same domain
+        // (wallet 0x0123…0123, verifying contract 0xA4AD…828c).
+        SignedCancel {
+            account: "0x14791697260E4c9A71f18484C9f997B308e59325".to_owned(),
+            client_order_id: "0x0000000000000000000000000000000000000000000000000000000000000042"
+                .to_owned(),
+            timestamp: 1_800_000_000,
+            signature: "0xcfa5c70c86d483cbfc4821e260aab110d84317e705b7342261c8cd9ac367abb3081e303ab9a9ee1088b1b434fc1fe55a850138e1db34421d856ca40642a5a8c51c".to_owned(),
+        }
+    }
+
+    #[test]
+    fn cancel_digest_matches_ethers_vector() {
+        let verifier =
+            OrderVerifier::new("0xA4AD4f68d0b91CFD19687c881e50f3A00242828c").expect("verifier");
+        let digest = verifier.cancel_digest(&vector_cancel()).expect("digest");
+        assert_eq!(
+            format!("{digest:#x}"),
+            "0xa918fe164af77dff6848e551881d5bd35973b230914c03c0d3b29b69eb96e8f4"
+        );
+    }
+
+    #[test]
+    fn verify_cancel_checks_signature_and_timestamp_window() {
+        let verifier =
+            OrderVerifier::new("0xA4AD4f68d0b91CFD19687c881e50f3A00242828c").expect("verifier");
+        let cancel = vector_cancel();
+        // huge skew: the fixed vector timestamp is within the window, signature must recover
+        assert!(verifier.verify_cancel(&cancel, u64::MAX).is_ok());
+
+        let mut forged = cancel.clone();
+        forged.account = "0xe05fcC23807536bEe418f142D19fa0d21BB0cfF7".to_owned();
+        assert!(matches!(
+            verifier.verify_cancel(&forged, u64::MAX),
+            Err(DomainError::InvalidSignature)
+        ));
+
+        let mut tampered = cancel.clone();
+        tampered.timestamp += 1; // signature no longer matches the struct hash
+        assert!(matches!(
+            verifier.verify_cancel(&tampered, u64::MAX),
+            Err(DomainError::InvalidSignature)
+        ));
+
+        // realistic skew: the 2027 vector timestamp is far outside +/-120s of now
+        assert!(matches!(
+            verifier.verify_cancel(&cancel, 120),
+            Err(DomainError::Expired)
+        ));
     }
 
     #[test]
