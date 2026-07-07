@@ -135,6 +135,13 @@ export class Relay {
         [fillId],
       );
     }
+    if (deadline <= Math.floor(Date.now() / 1000)) {
+      await this.db.query(
+        "UPDATE relay_transactions SET status='discarded',error=$2,updated_at=NOW() WHERE fill_id=$1 AND status IN ('submitting','failed')",
+        [fillId, `settlement deadline ${deadline} expired before submission`],
+      );
+      return;
+    }
     const claim = await this.db.query(
       "UPDATE relay_transactions SET status='processing',updated_at=NOW() WHERE fill_id=$1 AND status IN ('submitting','failed') RETURNING 1",
       [fillId],
