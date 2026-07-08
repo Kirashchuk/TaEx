@@ -46,6 +46,7 @@
 - [x] AccountRisk: реальні margin used / ratio / maintenance / equity з позиції + oracle price; risk-метр з реальним відсотком — 2026-07-07
 - [x] PriceChart: реальні свічки з Pyth Benchmarks (TradingView shim, `benchmarks.pyth.network`), робочі таймфрейми 1m–D, автооновлення 30с — 2026-07-07
 - [x] Прибрано Demo-маркери: демо-книга, фейкові трейди, фейковий колатерал, фейкові 24h-статистики (тепер Pyth), фейковий баланс книги — 2026-07-07
+- [x] Повна історія трейдів (всі акаунти, без фільтра по гаманцю) + CSV-експорт: `TradeHistory.tsx` (глобальний relay `/v1/fills`, розкладені maker/taker/total комісії, нотіонал, лінки на Arcscan, підсумок обсяг/комісії), хук `useAllFills`+`fetchAccount`; дві кнопки — Trades CSV (per-fill) і P&L by account CSV (обсяг+комісії+on-chain `realized_pnl` з position_projection, масштаб 1e6). Фронт-онлі (relay не чіпав), verified наживо через preview — 2026-07-08
 
 ### Фаза 2 — Keeper-сервіси (автономність протоколу)
 - [x] Funding keeper: `apps/relay-indexer/scripts/keeper.mjs` — щогодинний `updateFunding` з індексом `clamp(преміум book mid vs oracle, ±maxFundingRate)×markPrice`; скип на протухлому оракулі та суб-центових дельтах — 2026-07-07
@@ -84,7 +85,7 @@
   - [x] Web: `useSessionKey` (ефемерний ключ у localStorage per browser+device) + `SessionKeyPanel` (Enable 7d / Revoke / залишок часу); ордери підписуються тихо session-key при активній сесії — 2026-07-08
 
 ### Фаза 5 — Надійність і онбординг
-- [x] Верифікація всіх 7 контрактів у скані (arcscan.app = Blockscout) — зроблено 2026-07-07 (див. журнал). **TODO: верифікувати новий SettlementEngine `0xf0AaA582…77b7` + SignerRegistry `0x649B6ae7…28D3` після редеплою Фази 4.**
+- [x] Верифікація контрактів у скані (arcscan.app = Blockscout): 7 базових 2026-07-07 + **новий SettlementEngine `0xf0AaA582…77b7` і SignerRegistry `0x649B6ae7…28D3` верифіковано 2026-07-08 (обидва Pass; `forge verify-contract --verifier blockscout --verifier-url https://testnet.arcscan.app/api/`, solc 0.8.30, optimizer 20000; engine constructor-args через `cast abi-encode`).**
 - [x] Алерти на метрики: `scripts/metrics-alerter.mjs` (relay_enabled=0 / indexer_lag_blocks>50 / relay_failed_total↑) → `.runtime/alerts.log`, старт зі start-stack; перевірено наживо — 2026-07-08
 - [x] Бекап журналу matcher: `scripts/backup-journal.ps1` (таймстемп + .sha256, -Prune), `pnpm journal:backup`, процедура відновлення в operations.md; бекап+verify перевірено — 2026-07-08
 - [x] Інструкція для трейдерів: `docs/runbooks/trader-onboarding.md` (мережа, faucet, депозит, типи ордерів, 1-click, вивід, troubleshooting) — 2026-07-08
@@ -249,6 +250,20 @@
 **Стан:** усі 6 фаз плану запуску (0–5) закриті. Опційне (ETH-PERP, зовнішній хостинг) лишається в backlog. Стек піднімається одним `scripts/start-stack.ps1` (postgres→matcher→relay→keeper→metrics-alerter→web) + супервізований оракул.
 
 **Незавершений хвіст (не блокує запуск):** новий SettlementEngine/SignerRegistry потребують верифікації в Arcscan; orphaned session-key делегації в БД від крешнутих e2e-ранів (нешкідливі, expire 7д); користувач паралельно будує web TradeHistory (useAllFills/fetchAccount/TradeHistory.tsx — його гілка, не чіпав).
+
+### 2026-07-08 — Ітерація: повна історія трейдів у UI + CSV-експорт
+**Виконано (на запит користувача, доповнює Фазу 1):**
+- `apps/web/src/components/TradeHistory.tsx` (новий) — секція «Trade history · All accounts» під BottomPanel, БЕЗ фільтра по гаманцю. Тягне `useAllFills()` = relay `GET /v1/fills` (без `?account`). Колонки: час, ціна, розмір BTC, нотіонал, maker, taker, maker fee / taker fee / total fee, лінк на сетлмент-tx (Arcscan), статус. Підсумок: к-сть трейдів, обсяг BTC/USDC, сумарні комісії.
+- Хуки в `useExchangeData.ts`: `useAllFills()` (refetch 15с) + `fetchAccount(addr)` (для realized PnL).
+- CSV-експорт, дві кнопки (клієнтський Blob-download):
+  1. **Trades CSV** — per-fill: match_sequence, settled_at, market, price_usdc, quantity_btc, notional_usdc, maker, taker, maker_fee_usdc, taker_fee_usdc, total_fee_usdc, block_number, settlement_status, settlement_tx.
+  2. **P&L by account CSV** — per-account: trades, volume_btc/usdc, maker/taker/total fees, **realized_pnl_usdc** (з on-chain `position_projection` через `/v1/accounts/:addr`, масштаб `magnitude=closing×|Δprice|/NOTIONAL_SCALE(1e30)` = atomic USDC 1e6), current_size_btc, entry_price_usdc.
+- Вписано `<TradeHistory />` у `App.tsx`, стилі `.trade-history/.history-*` у `styles.css`.
+- **Фронт-онлі**: жодних змін у relay/matcher (використав наявний `/v1/fills`) — свідомо, щоб не зіткнутися з паралельною сесією, що редагувала бекенд.
+
+**Верифікація (жива, preview на 5173):** web typecheck зелений; панель рендерить усі 6 філів; перший рядок = MM-філ (maker `0x765a…f356`, seq 9, ціна 63514.74, комісії 0.0025/0.0064/0.0089, tx→Arcscan); підсумок Fees 0.0434 USDC; консоль 0 помилок; Trades CSV перший рядок звірено на живих даних; P&L-ендпойнт віддає `realized_pnl` (оператор MM=0, бо позиція ще відкрита — realized книжиться при закритті).
+
+**Стан:** зміни в робочому дереві (`TradeHistory.tsx`, `useExchangeData.ts`, `App.tsx`, `styles.css`) НЕ закоммічені (чекають рішення користувача про коміт; ризик, що паралельна сесія змете їх у свій коміт).
 
 ---
 

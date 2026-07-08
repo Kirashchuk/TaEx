@@ -52,7 +52,8 @@
     "newSettlementEngine": "0xf0AaA58295C584B7fa592f73A3C21CfD3f7677b7",
     "newSettlementEngineTx": "0xa06987b4b0171e90df22c89f413bdf47e6629daeb37c9d2d245b884f772ed61b",
     "rolesMigrated": "PositionLedger + InsuranceFund SETTLEMENT_ROLE moved to the new engine; CollateralVault risk hook repointed; old engine roles revoked (verified on-chain)",
-    "note": "PositionLedger/CollateralVault/InsuranceFund unchanged, so positions and collateral carry over; engine-local funding index resets to 0 (was 0, never applied)"
+    "note": "PositionLedger/CollateralVault/InsuranceFund unchanged, so positions and collateral carry over; engine-local funding index resets to 0 (was 0, never applied)",
+    "arcscanVerified": "SignerRegistry and SettlementEngine both Pass-Verified on testnet.arcscan.app (Blockscout, solc 0.8.30, optimizer 20000 runs) 2026-07-08"
   },
   "e2e": {
     "traders": [
