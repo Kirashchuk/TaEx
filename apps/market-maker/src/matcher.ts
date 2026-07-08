@@ -1,4 +1,4 @@
-import type { WireOrder } from "./orders.js";
+import type { WireCancel, WireOrder } from "./orders.js";
 
 export class MatcherRejection extends Error {
   constructor(
@@ -35,8 +35,12 @@ export class MatcherClient {
   }
 
   /** 404 means the order is already gone — success for our purposes. */
-  async cancel(account: string, clientOrderId: string): Promise<void> {
-    const response = await fetch(`${this.baseUrl}/v1/orders/${account}/${clientOrderId}`, { method: "DELETE" });
+  async cancel(account: string, clientOrderId: string, auth: WireCancel): Promise<void> {
+    const response = await fetch(`${this.baseUrl}/v1/orders/${account}/${clientOrderId}`, {
+      method: "DELETE",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(auth),
+    });
     if (!response.ok && response.status !== 404) {
       throw new MatcherRejection(response.status, await response.text());
     }

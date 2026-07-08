@@ -5,7 +5,7 @@ import WebSocket from "ws";
 import { loadConfig, type BotConfig } from "./config.js";
 import { InventoryTracker } from "./inventory.js";
 import { MatcherClient, MatcherRejection, type BookSnapshot } from "./matcher.js";
-import { freshClientOrderId, nonceAllocator, signOrder } from "./orders.js";
+import { freshClientOrderId, nonceAllocator, signCancel, signOrder } from "./orders.js";
 import { clampPostOnly, computeQuotes, type MarketParams, type QuoteParams } from "./quoting.js";
 import { reconcile, type OpenOrder } from "./reconcile.js";
 import { OrderStore } from "./state.js";
@@ -75,7 +75,7 @@ class MarketMaker {
 
   async start(): Promise<void> {
     for (const order of this.store.load()) {
-      await this.matcher.cancel(this.wallet.address, order.clientOrderId).catch(() => undefined);
+      await this.cancelOrder(order.clientOrderId).catch(() => undefined);
     }
     this.store.save([]);
     log("startup", { account: this.wallet.address, dryRun: this.config.dryRun });
@@ -133,7 +133,7 @@ class MarketMaker {
       if (this.config.dryRun) {
         log("dry-cancel", { clientOrderId: order.clientOrderId, price: order.price.toString() });
       } else {
-        await this.matcher.cancel(this.wallet.address, order.clientOrderId);
+        await this.cancelOrder(order.clientOrderId);
       }
       this.open.delete(order.clientOrderId);
     }
@@ -233,12 +233,17 @@ class MarketMaker {
   private async cancelAll(reason: string): Promise<void> {
     for (const order of [...this.open.values()]) {
       if (!this.config.dryRun) {
-        await this.matcher.cancel(this.wallet.address, order.clientOrderId).catch(() => undefined);
+        await this.cancelOrder(order.clientOrderId).catch(() => undefined);
       }
       this.open.delete(order.clientOrderId);
     }
     this.store.save([]);
     log("cancelled-all", { reason });
+  }
+
+  private async cancelOrder(clientOrderId: string): Promise<void> {
+    const auth = await signCancel(this.wallet, this.config.settlementEngine, this.wallet.address, clientOrderId);
+    await this.matcher.cancel(this.wallet.address, clientOrderId, auth);
   }
 
   handleWsMessage(raw: string): void {

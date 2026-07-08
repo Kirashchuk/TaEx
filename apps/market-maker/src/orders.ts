@@ -44,6 +44,33 @@ export function freshClientOrderId(): string {
   return `0x${randomBytes(32).toString("hex")}`;
 }
 
+/** Matcher cancel auth: EIP-712 CancelOrder over the exchange domain, valid ±120 s. */
+export interface WireCancel {
+  timestamp: number;
+  signature: string;
+}
+
+export async function signCancel(
+  signer: Signer & { signTypedData: Signer["signTypedData"] },
+  engineAddress: string,
+  account: string,
+  clientOrderId: string,
+): Promise<WireCancel> {
+  const timestamp = Math.floor(Date.now() / 1_000);
+  const signature = await signer.signTypedData(
+    orderDomain(engineAddress as `0x${string}`),
+    {
+      CancelOrder: [
+        { name: "account", type: "address" },
+        { name: "clientOrderId", type: "bytes32" },
+        { name: "timestamp", type: "uint256" },
+      ],
+    },
+    { account, clientOrderId, timestamp: BigInt(timestamp) },
+  );
+  return { timestamp, signature };
+}
+
 export async function signOrder(
   signer: Signer & { signTypedData: Signer["signTypedData"] },
   engineAddress: string,
