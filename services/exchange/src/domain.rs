@@ -14,6 +14,18 @@ pub const ARC_CHAIN_ID: u64 = 5_042_002;
 pub const MARKET_ID: &str = "0x4254432d50455250000000000000000000000000000000000000000000000000";
 pub const SCALE: i128 = 1_000_000_000_000_000_000_000_000_000_000;
 
+/// Matching instructions that are NOT part of the EIP-712 struct: the settlement
+/// contract verifies price/quantity custody fields only, while time-in-force and
+/// post-only merely shape how the matcher may rest or take liquidity. A market
+/// order is an IOC limit order whose limit price acts as the slippage bound.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum TimeInForce {
+    #[default]
+    Gtc,
+    Ioc,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SignedOrder {
@@ -30,6 +42,38 @@ pub struct SignedOrder {
     pub reduce_only: bool,
     pub client_order_id: String,
     pub signature: String,
+    #[serde(default)]
+    pub time_in_force: TimeInForce,
+    #[serde(default)]
+    pub post_only: bool,
+}
+
+/// A pre-signed order armed to enter the book when the mark price crosses the
+/// trigger. Covers stop-loss and take-profit: `Above` promotes when mark >= trigger,
+/// `Below` when mark <= trigger.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum TriggerDirection {
+    Above,
+    Below,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TriggerOrder {
+    pub order: SignedOrder,
+    #[serde(with = "i128_string")]
+    pub trigger_price: i128,
+    pub direction: TriggerDirection,
+}
+
+impl TriggerOrder {
+    pub fn is_due(&self, mark: i128) -> bool {
+        match self.direction {
+            TriggerDirection::Above => mark >= self.trigger_price,
+            TriggerDirection::Below => mark <= self.trigger_price,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -76,6 +120,10 @@ pub struct RiskSnapshot {
     #[serde(with = "i128_string")]
     pub initial_margin_rate: i128,
     pub updated_at: u64,
+    /// 1-click session keys currently delegated by this account (lowercase 0x addresses),
+    /// sourced from SignerRegistry events by the indexer. Not part of risk math.
+    #[serde(default)]
+    pub approved_signers: Vec<String>,
 }
 
 impl RiskSnapshot {
@@ -116,6 +164,16 @@ pub enum DomainError {
     InvalidSignature,
 }
 
+/// How `verify_inner` treats the recovered signer.
+enum SignerCheck<'a> {
+    /// Live order: signature must recover to the account itself.
+    AccountOnly,
+    /// Live order: signature may recover to the account or a delegated session key.
+    AccountOrDelegate(&'a std::collections::HashSet<String>),
+    /// Journal replay: the hash chain vouches for the record; skip signer recovery.
+    TrustJournal,
+}
+
 #[derive(Clone)]
 pub struct OrderVerifier {
     verifying_contract: Address,
@@ -150,7 +208,18 @@ impl OrderVerifier {
         order: SignedOrder,
         received_sequence: u64,
     ) -> Result<VerifiedOrder, DomainError> {
-        self.verify_inner(order, received_sequence, true)
+        self.verify_inner(order, received_sequence, true, SignerCheck::AccountOnly)
+    }
+
+    /// Live verification that also accepts a 1-click session key: the order is valid
+    /// if it recovers to the account itself or to a currently-delegated signer.
+    pub fn verify_delegated(
+        &self,
+        order: SignedOrder,
+        received_sequence: u64,
+        delegates: &std::collections::HashSet<String>,
+    ) -> Result<VerifiedOrder, DomainError> {
+        self.verify_inner(order, received_sequence, true, SignerCheck::AccountOrDelegate(delegates))
     }
 
     pub fn verify_for_replay(
@@ -158,7 +227,10 @@ impl OrderVerifier {
         order: SignedOrder,
         received_sequence: u64,
     ) -> Result<VerifiedOrder, DomainError> {
-        self.verify_inner(order, received_sequence, false)
+        // The hash-chained journal already vouches for accepted records, and a delegation
+        // that was live at acceptance may have since expired — so replay trusts the record
+        // and only revalidates the order's structural shape and digest.
+        self.verify_inner(order, received_sequence, false, SignerCheck::TrustJournal)
     }
 
     fn verify_inner(
@@ -166,6 +238,7 @@ impl OrderVerifier {
         order: SignedOrder,
         received_sequence: u64,
         enforce_expiry: bool,
+        signer_check: SignerCheck<'_>,
     ) -> Result<VerifiedOrder, DomainError> {
         if order.market_id.to_lowercase() != MARKET_ID
             || order.quantity == 0
@@ -178,14 +251,23 @@ impl OrderVerifier {
             return Err(DomainError::Expired);
         }
         let digest = self.order_digest(&order)?;
-        let signature =
-            Signature::from_str(&order.signature).map_err(|_| DomainError::InvalidHex)?;
-        let recovered = signature
-            .recover(digest)
-            .map_err(|_| DomainError::InvalidSignature)?;
-        let expected = Address::from_str(&order.account).map_err(|_| DomainError::InvalidHex)?;
-        if recovered != expected {
-            return Err(DomainError::InvalidSignature);
+        if !matches!(signer_check, SignerCheck::TrustJournal) {
+            let signature =
+                Signature::from_str(&order.signature).map_err(|_| DomainError::InvalidHex)?;
+            let recovered = signature
+                .recover(digest)
+                .map_err(|_| DomainError::InvalidSignature)?;
+            let expected = Address::from_str(&order.account).map_err(|_| DomainError::InvalidHex)?;
+            let authorized = recovered == expected
+                || match signer_check {
+                    SignerCheck::AccountOrDelegate(delegates) => {
+                        delegates.contains(&format!("{recovered:#x}"))
+                    }
+                    _ => false,
+                };
+            if !authorized {
+                return Err(DomainError::InvalidSignature);
+            }
         }
         Ok(VerifiedOrder {
             order,
@@ -311,6 +393,8 @@ mod tests {
             client_order_id: "0x0000000000000000000000000000000000000000000000000000000000000012"
                 .to_owned(),
             signature: "0x".to_owned(),
+            time_in_force: TimeInForce::Gtc,
+            post_only: false,
         }
     }
 
@@ -335,6 +419,41 @@ mod tests {
             timestamp: 1_800_000_000,
             signature: "0xcfa5c70c86d483cbfc4821e260aab110d84317e705b7342261c8cd9ac367abb3081e303ab9a9ee1088b1b434fc1fe55a850138e1db34421d856ca40642a5a8c51c".to_owned(),
         }
+    }
+
+    #[test]
+    fn verify_delegated_accepts_session_key_but_verify_rejects_it() {
+        use std::collections::HashSet;
+        let verifier =
+            OrderVerifier::new("0xA4AD4f68d0b91CFD19687c881e50f3A00242828c").expect("verifier");
+        // order for account A signed by session key S (generated with ethers.js)
+        let mut order = vector_order();
+        order.account = "0x14791697260E4c9A71f18484C9f997B308e59325".to_owned();
+        order.quantity = 1_000_000_000_000_000_000;
+        order.limit_price = 50_000_000_000_000_000_000_000;
+        order.nonce = 99;
+        order.expiry = 3_000_000_000;
+        order.client_order_id =
+            "0x0000000000000000000000000000000000000000000000000000000000000099".to_owned();
+        order.signature = "0xdf97ce0a5f33f69fb2e0dcfe3c0d1dc577481ec83b33a5751e29e7669b41ff8b3e5e2a0c3bdb7f9cba836f2a63930ec68a4f4bd62afdebca46e71a538a806c831c".to_owned();
+
+        // without delegation the session-key signature is rejected
+        assert!(matches!(
+            verifier.verify(order.clone(), 0),
+            Err(DomainError::InvalidSignature)
+        ));
+
+        let mut delegates = HashSet::new();
+        delegates.insert("0xd12cb381540c374efcaba333e38e071e4ed58e7d".to_owned());
+        assert!(verifier.verify_delegated(order.clone(), 0, &delegates).is_ok());
+
+        // an unrelated delegate does not authorize the order
+        let mut other = HashSet::new();
+        other.insert("0x000000000000000000000000000000000000dead".to_owned());
+        assert!(matches!(
+            verifier.verify_delegated(order, 0, &other),
+            Err(DomainError::InvalidSignature)
+        ));
     }
 
     #[test]
@@ -387,6 +506,7 @@ mod tests {
             mark_price: 50_000_000_000_000_000_000_000,
             initial_margin_rate: 100_000_000_000_000_000,
             updated_at: unix_time(),
+            approved_signers: Vec::new(),
         };
         assert!(fresh.accepts(&order, 5));
 

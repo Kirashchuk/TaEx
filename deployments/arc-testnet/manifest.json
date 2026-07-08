@@ -14,7 +14,10 @@
     "positionLedger": "0x68E69A18074A3578C383A4FcFfe3B04884c88Ab5",
     "insuranceFund": "0x67AdE14769B27Fc9b2798630b774F441879F2479",
     "oracleAdapter": "0x959672a0C03413D407a45E2612C03Ab9423C25fb",
-    "settlementEngine": "0x3571bab2581D615f089e9131cDAfe15C39EDC091"
+    "settlementEngine": "0xf0AaA58295C584B7fa592f73A3C21CfD3f7677b7",
+    "signerRegistry": "0x649B6ae7c37494e805d77C0F8BA1113F7B6128D3",
+    "makerVault": "0xe47Aa91e18CDf323a7AeF14334f5Bb2784010e4A",
+    "supersededSettlementEngine": "0x3571bab2581D615f089e9131cDAfe15C39EDC091"
   },
   "roles": {
     "protocolAdmin": "0x72CA27CC843373671DaA8F4876C36aa84ee74A3E",
@@ -23,7 +26,9 @@
     "keeper": "0x72CA27CC843373671DaA8F4876C36aa84ee74A3E",
     "pauser": "0x72CA27CC843373671DaA8F4876C36aa84ee74A3E",
     "oraclePublisher": "0x72CA27CC843373671DaA8F4876C36aa84ee74A3E",
-    "settlementRelay": "0xA3d8E3b543a79D326f492d610Ab35241f3533F9B"
+    "settlementRelay": "0xA3d8E3b543a79D326f492d610Ab35241f3533F9B",
+    "makerVaultAdmin": "0x72CA27CC843373671DaA8F4876C36aa84ee74A3E",
+    "makerVaultOperator": "0x765a58cBBf6b0251fC9E22A8361c4ED84aCBf356"
   },
   "market": {
     "id": "0x4254432d50455250000000000000000000000000000000000000000000000000",
@@ -38,6 +43,16 @@
     "relayTopUpTransaction": "0x4d8bca059279813d592006e17c8ec5d0bddb74fbe03e5e94404296f18090a487",
     "insuranceReserveUsdcAtomic": "24000",
     "vaultSolvent": true
+  },
+  "engineRedeploy": {
+    "reason": "Phase 4 1-click trading: SettlementEngine now consults SignerRegistry for session-key delegation",
+    "date": "2026-07-08",
+    "signerRegistry": "0x649B6ae7c37494e805d77C0F8BA1113F7B6128D3",
+    "signerRegistryTx": "0xca8a72e880709a2c65b332f939477a4c0dd6a6b852f527cf0f430996b55273ef",
+    "newSettlementEngine": "0xf0AaA58295C584B7fa592f73A3C21CfD3f7677b7",
+    "newSettlementEngineTx": "0xa06987b4b0171e90df22c89f413bdf47e6629daeb37c9d2d245b884f772ed61b",
+    "rolesMigrated": "PositionLedger + InsuranceFund SETTLEMENT_ROLE moved to the new engine; CollateralVault risk hook repointed; old engine roles revoked (verified on-chain)",
+    "note": "PositionLedger/CollateralVault/InsuranceFund unchanged, so positions and collateral carry over; engine-local funding index resets to 0 (was 0, never applied)"
   },
   "e2e": {
     "traders": [

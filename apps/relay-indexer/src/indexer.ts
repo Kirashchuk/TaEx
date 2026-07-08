@@ -2,6 +2,7 @@ import {
   ARC_CHAIN_ID,
   ledgerAbi,
   protocolAbi,
+  signerRegistryAbi,
   vaultAbi,
 } from "@templars/shared";
 import {
@@ -22,6 +23,7 @@ const addresses = (config: Config): Array<{ address: Address; abi: Abi }> => [
   { address: config.settlementEngine, abi: protocolAbi },
   { address: config.collateralVault, abi: vaultAbi },
   { address: config.positionLedger, abi: ledgerAbi },
+  ...(config.signerRegistry ? [{ address: config.signerRegistry, abi: signerRegistryAbi as unknown as Abi }] : []),
 ];
 
 export class Indexer {
@@ -135,6 +137,19 @@ export class Indexer {
             `INSERT INTO liquidations(transaction_hash,log_index,account,market_id,quantity,price,deficit)
              VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
             [event.transactionHash,event.logIndex,String(a.account).toLowerCase(),a.marketId,String(a.quantity),String(a.price),String(a.deficit)],
+          );
+          break;
+        case "SignerApproved":
+          await client.query(
+            `INSERT INTO signer_delegations(account,signer,expiry) VALUES($1,$2,$3)
+             ON CONFLICT(account,signer) DO UPDATE SET expiry=EXCLUDED.expiry`,
+            [String(a.account).toLowerCase(), String(a.signer).toLowerCase(), String(a.expiry)],
+          );
+          break;
+        case "SignerRevoked":
+          await client.query(
+            "DELETE FROM signer_delegations WHERE account=$1 AND signer=$2",
+            [String(a.account).toLowerCase(), String(a.signer).toLowerCase()],
           );
           break;
       }

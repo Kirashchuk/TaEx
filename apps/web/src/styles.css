@@ -65,3 +65,19 @@ footer{height:28px;display:flex;align-items:end;justify-content:space-between;co
 .cancel-button:hover{background:#2a1a20}
 .chart-toolbar button.ghost{color:var(--muted);border-bottom-color:transparent;cursor:pointer}
 .chart-toolbar button.ghost:hover{color:#d5dce5}
+.order-types{grid-template-columns:1fr 1fr 1fr 1fr}
+.allocation button{border:1px solid var(--border);background:#0b131d;color:var(--muted);height:22px;padding:0 8px;font:8px "IBM Plex Mono";cursor:pointer}
+.allocation button.active{background:#172335;color:#fff}
+.allocation button:disabled{opacity:.4;cursor:default}
+.side-toggle.trigger-direction{grid-template-columns:1fr 1fr;margin-bottom:10px}
+.side-toggle.trigger-direction button{font:8px "IBM Plex Mono"}
+.side-toggle.trigger-direction button.active{background:#3d2f63;color:#fff}
+.session-panel{padding-bottom:12px}
+.session-panel .panel-title{display:flex;align-items:center;justify-content:space-between}
+.session-live{color:var(--green);font:8px "IBM Plex Mono"}
+.session-body{padding:10px 14px 0;display:grid;gap:8px}
+.session-body button{height:30px;border:1px solid #4e376e;background:#151d29;color:#cda6ff;font:600 9px "IBM Plex Mono";cursor:pointer}
+.session-body button:disabled{opacity:.4;cursor:default}
+.session-remaining{margin:0;color:#d5dce5;font:9px "IBM Plex Mono"}
+.session-key{margin:0;color:var(--muted);font:8px "IBM Plex Mono"}
+.session-status{margin:8px 14px 0;color:var(--muted);font:8px "IBM Plex Mono";line-height:1.35;min-height:20px}

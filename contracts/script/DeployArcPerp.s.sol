@@ -8,6 +8,7 @@ import {MarketRegistry} from "../src/MarketRegistry.sol";
 import {PositionLedger} from "../src/PositionLedger.sol";
 import {RiskConfig} from "../src/RiskConfig.sol";
 import {SettlementEngine} from "../src/SettlementEngine.sol";
+import {SignerRegistry} from "../src/SignerRegistry.sol";
 import {TestnetOracleAdapter} from "../src/TestnetOracleAdapter.sol";
 import {PerpTypes} from "../src/types/PerpTypes.sol";
 
@@ -29,6 +30,7 @@ contract DeployArcPerp {
         PositionLedger ledger;
         InsuranceFund insuranceFund;
         TestnetOracleAdapter oracle;
+        SignerRegistry signerRegistry;
         SettlementEngine engine;
     }
 
@@ -65,6 +67,7 @@ contract DeployArcPerp {
         deployment.ledger = new PositionLedger(deployer);
         deployment.insuranceFund = new InsuranceFund(deployment.vault, deployer);
         deployment.oracle = new TestnetOracleAdapter(deployer, publisher, 1e17);
+        deployment.signerRegistry = new SignerRegistry();
         deployment.engine = new SettlementEngine(
             deployer,
             relay,
@@ -75,7 +78,8 @@ contract DeployArcPerp {
             deployment.registry,
             deployment.riskConfig,
             deployment.ledger,
-            deployment.insuranceFund
+            deployment.insuranceFund,
+            deployment.signerRegistry
         );
 
         deployment.vault.grantRole(deployment.vault.SETTLEMENT_ROLE(), address(deployment.insuranceFund));

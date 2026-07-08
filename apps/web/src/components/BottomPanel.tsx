@@ -5,13 +5,16 @@ import { useAccount, useSignTypedData } from "wagmi";
 import { settlementEngineAddress } from "../config";
 import {
   cancelOrder,
+  cancelTriggerOrder,
   deriveMetrics,
   useAccountFills,
   useAccountInfo,
   useMarketInfo,
   useOpenOrders,
+  useTriggerOrders,
   type AccountFillRow,
   type OpenOrderRow,
+  type TriggerOrderRow,
 } from "../hooks/useExchangeData";
 
 const WAD = 1e18;
@@ -20,32 +23,52 @@ const USDC = 1e6;
 export function BottomPanel() {
   const { address } = useAccount();
   const { signTypedDataAsync } = useSignTypedData();
-  const [tab, setTab] = useState<"positions" | "orders">("positions");
+  const [tab, setTab] = useState<"positions" | "orders" | "triggers">("positions");
   const [cancelStatus, setCancelStatus] = useState("");
   const queryClient = useQueryClient();
   const market = useMarketInfo();
   const account = useAccountInfo();
   const orders = useOpenOrders();
+  const triggers = useTriggerOrders();
   const fills = useAccountFills();
   const metrics = deriveMetrics(account.data, market.data);
   const openOrders = orders.data ?? [];
+  const triggerOrders = triggers.data ?? [];
   const hasPosition = Boolean(metrics && metrics.sizeBtc !== 0);
+
+  async function signCancel(clientOrderId: string): Promise<{ timestamp: number; signature: string }> {
+    // cancels are owner-authenticated: the matcher verifies this EIP-712 signature
+    const timestamp = Math.floor(Date.now() / 1000);
+    const signature = await signTypedDataAsync({
+      domain: orderDomain(settlementEngineAddress),
+      types: cancelTypes,
+      primaryType: "CancelOrder",
+      message: { account: address!, clientOrderId: clientOrderId as `0x${string}`, timestamp: BigInt(timestamp) },
+    });
+    return { timestamp, signature };
+  }
 
   async function onCancel(order: OpenOrderRow) {
     if (!address) return;
     try {
       setCancelStatus(`Cancelling ${order.clientOrderId.slice(0, 10)}…`);
-      // cancels are owner-authenticated: the matcher verifies this EIP-712 signature
-      const timestamp = Math.floor(Date.now() / 1000);
-      const signature = await signTypedDataAsync({
-        domain: orderDomain(settlementEngineAddress),
-        types: cancelTypes,
-        primaryType: "CancelOrder",
-        message: { account: address, clientOrderId: order.clientOrderId as `0x${string}`, timestamp: BigInt(timestamp) },
-      });
+      const { timestamp, signature } = await signCancel(order.clientOrderId);
       await cancelOrder(address, order.clientOrderId, timestamp, signature);
       setCancelStatus("Order cancelled.");
       await queryClient.invalidateQueries({ queryKey: ["openOrders", address] });
+    } catch (error) {
+      setCancelStatus(error instanceof Error ? error.message : "Cancel failed");
+    }
+  }
+
+  async function onCancelTrigger(trigger: TriggerOrderRow) {
+    if (!address) return;
+    try {
+      setCancelStatus(`Cancelling trigger ${trigger.order.clientOrderId.slice(0, 10)}…`);
+      const { timestamp, signature } = await signCancel(trigger.order.clientOrderId);
+      await cancelTriggerOrder(address, trigger.order.clientOrderId, timestamp, signature);
+      setCancelStatus("Trigger cancelled.");
+      await queryClient.invalidateQueries({ queryKey: ["triggerOrders", address] });
     } catch (error) {
       setCancelStatus(error instanceof Error ? error.message : "Cancel failed");
     }
@@ -61,9 +84,42 @@ export function BottomPanel() {
           <button className={tab === "orders" ? "active" : ""} type="button" onClick={() => setTab("orders")}>
             Orders ({openOrders.length})
           </button>
-          <button type="button" disabled title="Trigger orders are not available yet">Trigger orders (0)</button>
+          <button className={tab === "triggers" ? "active" : ""} type="button" onClick={() => setTab("triggers")}>
+            Trigger orders ({triggerOrders.length})
+          </button>
         </div>
-        {tab === "positions" ? (
+        {tab === "triggers" ? (
+          <div className="position-table table-scroll">
+            <div className="position-row head">
+              <span>Market</span><span>Side</span><span>Size (BTC)</span><span>Trigger</span><span>Limit price</span>
+              <span>Condition</span><span>Expires</span><span>Order id</span><span />
+            </div>
+            {!address ? (
+              <p className="table-note">Connect a wallet to see your trigger orders.</p>
+            ) : triggerOrders.length === 0 ? (
+              <p className="table-note">No armed triggers.{cancelStatus ? ` ${cancelStatus}` : ""}</p>
+            ) : (
+              <>
+                {triggerOrders.map((trigger) => (
+                  <div className="position-row" key={trigger.order.clientOrderId}>
+                    <strong>BTC-PERP</strong>
+                    <span className={Number(trigger.order.quantity) > 0 ? "positive" : "negative"}>
+                      {Number(trigger.order.quantity) > 0 ? "Buy" : "Sell"}
+                    </span>
+                    <span>{(Math.abs(Number(trigger.order.quantity)) / WAD).toFixed(4)}</span>
+                    <span className="gold">{formatMoney(Number(trigger.triggerPrice) / WAD)}</span>
+                    <span>{formatMoney(Number(trigger.order.limitPrice) / WAD)}</span>
+                    <span>{trigger.direction === "above" ? "mark ≥ trigger" : "mark ≤ trigger"}</span>
+                    <span>{new Date(trigger.order.expiry * 1000).toLocaleTimeString([], { hour12: false })}</span>
+                    <span title={trigger.order.clientOrderId}>{trigger.order.clientOrderId.slice(0, 10)}…</span>
+                    <button className="cancel-button" type="button" onClick={() => void onCancelTrigger(trigger)}>Cancel</button>
+                  </div>
+                ))}
+                {cancelStatus ? <p className="table-note">{cancelStatus}</p> : null}
+              </>
+            )}
+          </div>
+        ) : tab === "positions" ? (
           <div className="position-table table-scroll">
             <div className="position-row head">
               <span>Market</span><span>Side</span><span>Size (BTC)</span><span>Entry price</span><span>Mark price</span>

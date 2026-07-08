@@ -96,6 +96,50 @@ export function useOpenOrders() {
   });
 }
 
+export interface TriggerOrderRow {
+  order: {
+    account: string;
+    quantity: string;
+    limitPrice: string;
+    expiry: number;
+    reduceOnly: boolean;
+    clientOrderId: string;
+  };
+  triggerPrice: string;
+  direction: "above" | "below";
+}
+
+export function useTriggerOrders() {
+  const { address } = useAccount();
+  return useQuery({
+    queryKey: ["triggerOrders", address],
+    enabled: Boolean(address),
+    refetchInterval: 5_000,
+    queryFn: async (): Promise<TriggerOrderRow[]> => {
+      const response = await fetch(`${matcherUrl}/v1/triggers/${address}`);
+      if (!response.ok) throw new Error("trigger orders unavailable");
+      return response.json() as Promise<TriggerOrderRow[]>;
+    },
+  });
+}
+
+export async function cancelTriggerOrder(
+  account: string,
+  clientOrderId: string,
+  timestamp: number,
+  signature: string,
+): Promise<void> {
+  const response = await fetch(`${matcherUrl}/v1/triggers/${account}/${clientOrderId}`, {
+    method: "DELETE",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ timestamp, signature }),
+  });
+  if (!response.ok && response.status !== 404) {
+    const body = (await response.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error ?? `cancel failed (${response.status})`);
+  }
+}
+
 export function useAccountFills() {
   const { address } = useAccount();
   return useQuery({

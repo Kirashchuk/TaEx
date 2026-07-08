@@ -45,6 +45,8 @@ pub enum BookError {
     DuplicateOrder,
     #[error("order not found")]
     OrderNotFound,
+    #[error("post-only order would cross the book")]
+    PostOnlyWouldCross,
 }
 
 #[derive(Default)]
@@ -60,8 +62,25 @@ impl OrderBook {
         if self.has_order(&incoming.order.account, &incoming.order.client_order_id) {
             return Err(BookError::DuplicateOrder);
         }
-        self.last_command_sequence = incoming.received_sequence;
         let is_buy = incoming.order.quantity > 0;
+        if incoming.order.post_only {
+            let best_opposite = if is_buy {
+                self.asks.keys().next().copied()
+            } else {
+                self.bids.keys().next_back().copied()
+            };
+            let would_cross = best_opposite.is_some_and(|price| {
+                if is_buy {
+                    incoming.order.limit_price >= price
+                } else {
+                    incoming.order.limit_price <= price
+                }
+            });
+            if would_cross {
+                return Err(BookError::PostOnlyWouldCross);
+            }
+        }
+        self.last_command_sequence = incoming.received_sequence;
         let mut remaining = incoming.order.quantity.abs();
         let mut fills = Vec::new();
 
@@ -131,7 +150,8 @@ impl OrderBook {
             }
         }
 
-        if remaining > 0 {
+        // IOC (market orders): the unfilled remainder is dropped instead of resting
+        if remaining > 0 && incoming.order.time_in_force == crate::domain::TimeInForce::Gtc {
             let resting = RestingOrder {
                 verified: incoming.clone(),
                 remaining,
@@ -276,6 +296,8 @@ mod tests {
                 reduce_only: false,
                 client_order_id: format!("0x{client_id:064x}"),
                 signature: "0x00".to_owned(),
+                time_in_force: crate::domain::TimeInForce::Gtc,
+                post_only: false,
             },
             order_hash: format!("0x{:064x}", client_id + 1000),
             received_sequence: sequence,
@@ -305,6 +327,49 @@ mod tests {
         let fills = book.place(order("0x01", 2, 1_000, 100, 2)).unwrap();
         assert!(fills.is_empty());
         assert!(book.snapshot(10).asks.is_empty());
+    }
+
+    fn order_with(
+        base: VerifiedOrder,
+        time_in_force: crate::domain::TimeInForce,
+        post_only: bool,
+    ) -> VerifiedOrder {
+        VerifiedOrder {
+            order: SignedOrder {
+                time_in_force,
+                post_only,
+                ..base.order
+            },
+            ..base
+        }
+    }
+
+    #[test]
+    fn ioc_orders_take_liquidity_and_never_rest() {
+        let mut book = OrderBook::default();
+        book.place(order("0x01", 1, -1_000, 100, 1)).unwrap();
+        let ioc = order_with(order("0x02", 2, 3_000, 100, 2), crate::domain::TimeInForce::Ioc, false);
+        let fills = book.place(ioc).unwrap();
+        assert_eq!(fills.len(), 1);
+        assert_eq!(fills[0].quantity, 1_000);
+        // the 2_000 remainder is dropped, not rested
+        assert!(book.snapshot(10).bids.is_empty());
+        assert!(book.snapshot(10).asks.is_empty());
+    }
+
+    #[test]
+    fn post_only_rejects_crossing_and_rests_passive() {
+        let mut book = OrderBook::default();
+        book.place(order("0x01", 1, -1_000, 100, 1)).unwrap();
+        let crossing = order_with(order("0x02", 2, 1_000, 100, 2), crate::domain::TimeInForce::Gtc, true);
+        assert!(matches!(book.place(crossing), Err(BookError::PostOnlyWouldCross)));
+        // book unchanged after the rejection
+        assert_eq!(book.snapshot(10).asks[0].quantity, 1_000);
+
+        let passive = order_with(order("0x02", 3, 1_000, 99, 3), crate::domain::TimeInForce::Gtc, true);
+        let fills = book.place(passive).unwrap();
+        assert!(fills.is_empty());
+        assert_eq!(book.snapshot(10).bids[0].price, 99);
     }
 
     #[test]

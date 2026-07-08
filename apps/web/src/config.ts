@@ -17,6 +17,8 @@ export const settlementEngineAddress = (import.meta.env.VITE_SETTLEMENT_ENGINE_A
   ARC_TESTNET_DEPLOYMENT.settlementEngine) as `0x${string}`;
 export const collateralVaultAddress = (import.meta.env.VITE_COLLATERAL_VAULT_ADDRESS ??
   ARC_TESTNET_DEPLOYMENT.collateralVault) as `0x${string}`;
+export const signerRegistryAddress = (import.meta.env.VITE_SIGNER_REGISTRY_ADDRESS ??
+  ARC_TESTNET_DEPLOYMENT.signerRegistry) as `0x${string}`;
 
 function defaultMatcherWsUrl(): string {
   if (typeof window === "undefined") return "ws://127.0.0.1:8080/ws";

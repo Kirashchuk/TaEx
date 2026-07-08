@@ -21,7 +21,7 @@ export async function rebuild(pool: Database, chainId: number, deploymentBlock: 
   try {
     await client.query("BEGIN");
     await client.query(
-      "TRUNCATE processed_events, collateral_projection, position_projection, fills, liquidations",
+      "TRUNCATE processed_events, collateral_projection, position_projection, fills, liquidations, signer_delegations",
     );
     await client.query(
       `INSERT INTO indexer_cursor(chain_id, block_number, block_hash)

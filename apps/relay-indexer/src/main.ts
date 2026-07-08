@@ -140,11 +140,16 @@ async function publishRiskSnapshots(signal: AbortSignal): Promise<void> {
         functionName: "getConfig",
         args: [BTC_PERP_MARKET_ID],
       });
+      const nowSeconds = Math.floor(Date.now() / 1_000);
       for (const row of accounts.rows) {
         const account = getAddress(row.account);
-        const [collateral, position] = await Promise.all([
+        const [collateral, position, delegations] = await Promise.all([
           indexer.client.readContract({ address: config.collateralVault, abi: vaultAbi, functionName: "collateralOf", args: [account] }),
           indexer.client.readContract({ address: config.positionLedger, abi: ledgerAbi, functionName: "getPosition", args: [account, BTC_PERP_MARKET_ID] }),
+          db.query<{ signer: string }>(
+            "SELECT signer FROM signer_delegations WHERE account=$1 AND expiry >= $2",
+            [account.toLowerCase(), nowSeconds],
+          ),
         ]);
         const response = await fetch(`${config.matcherHttpUrl}/v1/risk/${account}`, {
           method: "PUT",
@@ -155,6 +160,7 @@ async function publishRiskSnapshots(signal: AbortSignal): Promise<void> {
             markPrice: oracle[0].toString(),
             initialMarginRate: riskConfig.initialMarginRate.toString(),
             updatedAt: Number(oracle[1]),
+            approvedSigners: delegations.rows.map((delegation) => delegation.signer),
           }),
           signal,
         });

@@ -9,6 +9,7 @@ const schema = z.object({
   POSITION_LEDGER_ADDRESS: z.string(),
   ORACLE_ADAPTER_ADDRESS: z.string(),
   RISK_CONFIG_ADDRESS: z.string(),
+  SIGNER_REGISTRY_ADDRESS: z.string().optional(),
   DEPLOYMENT_BLOCK: z.coerce.bigint().nonnegative(),
   MATCHER_WS_URL: z.string().url().default("ws://127.0.0.1:8080/ws"),
   MATCHER_HTTP_URL: z.string().url().default("http://127.0.0.1:8080"),
@@ -30,6 +31,7 @@ export interface Config {
   positionLedger: Address;
   oracleAdapter: Address;
   riskConfig: Address;
+  signerRegistry?: Address;
   deploymentBlock: bigint;
   matcherWsUrl: string;
   matcherHttpUrl: string;
@@ -53,6 +55,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     positionLedger: getAddress(value.POSITION_LEDGER_ADDRESS),
     oracleAdapter: getAddress(value.ORACLE_ADAPTER_ADDRESS),
     riskConfig: getAddress(value.RISK_CONFIG_ADDRESS),
+    ...(value.SIGNER_REGISTRY_ADDRESS ? { signerRegistry: getAddress(value.SIGNER_REGISTRY_ADDRESS) } : {}),
     deploymentBlock: value.DEPLOYMENT_BLOCK,
     matcherWsUrl: value.MATCHER_WS_URL,
     matcherHttpUrl: value.MATCHER_HTTP_URL,

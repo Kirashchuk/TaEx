@@ -14,8 +14,18 @@ export const ARC_TESTNET_DEPLOYMENT = {
   positionLedger: "0x68E69A18074A3578C383A4FcFfe3B04884c88Ab5",
   insuranceFund: "0x67AdE14769B27Fc9b2798630b774F441879F2479",
   oracleAdapter: "0x959672a0C03413D407a45E2612C03Ab9423C25fb",
-  settlementEngine: "0x3571bab2581D615f089e9131cDAfe15C39EDC091",
+  settlementEngine: "0xf0AaA58295C584B7fa592f73A3C21CfD3f7677b7",
+  signerRegistry: "0x649B6ae7c37494e805d77C0F8BA1113F7B6128D3",
 } as const satisfies Record<string, Address>;
+
+export const signerRegistryAbi = [
+  { type: "function", name: "approveSigner", stateMutability: "nonpayable", inputs: [{ name: "signer", type: "address" }, { name: "expiry", type: "uint256" }], outputs: [] },
+  { type: "function", name: "revokeSigner", stateMutability: "nonpayable", inputs: [{ name: "signer", type: "address" }], outputs: [] },
+  { type: "function", name: "signerExpiry", stateMutability: "view", inputs: [{ name: "account", type: "address" }, { name: "signer", type: "address" }], outputs: [{ type: "uint256" }] },
+  { type: "function", name: "isApproved", stateMutability: "view", inputs: [{ name: "account", type: "address" }, { name: "signer", type: "address" }], outputs: [{ type: "bool" }] },
+  { type: "event", name: "SignerApproved", inputs: [{ name: "account", type: "address", indexed: true }, { name: "signer", type: "address", indexed: true }, { name: "expiry", type: "uint256", indexed: false }] },
+  { type: "event", name: "SignerRevoked", inputs: [{ name: "account", type: "address", indexed: true }, { name: "signer", type: "address", indexed: true }] },
+] as const;
 
 export const arcTestnet = defineChain({
   id: ARC_CHAIN_ID,

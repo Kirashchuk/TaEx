@@ -45,3 +45,13 @@ API hardening on the matcher:
 - **Cancel authentication**: `DELETE /v1/orders/{account}/{clientOrderId}` requires an EIP-712 `CancelOrder(account, clientOrderId, timestamp)` signature by the order owner; the timestamp must be within ±120 s, which bounds replay to a window in which the order is already gone.
 - **Rate limiting**: token buckets per account plus a global bucket on order placement and cancels (`RATE_LIMIT_ORDERS_PER_SEC`/`_BURST`, `RATE_LIMIT_GLOBAL_PER_SEC`/`_BURST`); the matcher sits behind the single-origin proxy, so source IPs are not a usable key.
 - **Reconciliation cron**: the keeper polls `GET /v1/reconcile` every `RECONCILE_INTERVAL_SECONDS` (default 10 min) and writes an alert to `.runtime/alerts.log` on any projection/on-chain mismatch.
+
+## 1-click trading session keys (Phase 4)
+
+Session keys let a trader delegate order-signing to an ephemeral key so orders sign without a wallet popup for up to 7 days (contract cap 30 days).
+
+- **On-chain**: `SignerRegistry.approveSigner(sessionKey, expiry)` records the delegation; `SettlementEngine._validateOrder` accepts an order when `ECDSA.recover == order.account` OR `signerRegistry.isApproved(order.account, recovered)`. The registry is consulted for orders only.
+- **Off-chain**: the matcher mirrors delegations (indexer → `signer_delegations` → risk snapshot `approvedSigners`) and accepts a session-key signature via `verify_delegated`; journal replay trusts the hash chain rather than re-checking a (possibly expired) delegation.
+- **Key custody**: the private key lives only in the trader's browser `localStorage`, which is what binds it to that browser+device. It is never sent anywhere; orders are signed locally.
+- **Blast radius of a stolen session key**: the thief can only **trade the account's existing margin** until `expiry` or `revokeSigner`. It **cannot withdraw funds** — withdrawals go directly from the owner wallet to `CollateralVault.withdraw` and never consult the registry — and cannot approve further keys or change roles. Mitigation is immediate `revokeSigner` (also clears the local key) plus the bounded expiry.
+- **Residual risk**: an XSS foothold on the web app could both read the key and place orders; the cap on losses is the account's margin, not its collateral at rest. Not for mainnet without a hardened CSP and key handling review.

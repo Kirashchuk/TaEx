@@ -66,3 +66,11 @@ CREATE TABLE IF NOT EXISTS relay_transactions (
 ALTER TABLE relay_transactions ADD COLUMN IF NOT EXISTS matcher_fill_key TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS relay_transactions_matcher_fill_key_idx
   ON relay_transactions(matcher_fill_key) WHERE matcher_fill_key IS NOT NULL;
+
+-- 1-click trading: session-key delegations mirrored from SignerRegistry events.
+CREATE TABLE IF NOT EXISTS signer_delegations (
+  account TEXT NOT NULL,
+  signer TEXT NOT NULL,
+  expiry BIGINT NOT NULL,
+  PRIMARY KEY (account, signer)
+);

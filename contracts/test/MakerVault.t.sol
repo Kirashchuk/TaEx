@@ -8,6 +8,7 @@ import {MarketRegistry} from "../src/MarketRegistry.sol";
 import {PositionLedger} from "../src/PositionLedger.sol";
 import {RiskConfig} from "../src/RiskConfig.sol";
 import {SettlementEngine} from "../src/SettlementEngine.sol";
+import {SignerRegistry} from "../src/SignerRegistry.sol";
 import {TestnetOracleAdapter} from "../src/TestnetOracleAdapter.sol";
 import {PerpTypes} from "../src/types/PerpTypes.sol";
 import {TestBase} from "./TestBase.sol";
@@ -43,7 +44,8 @@ contract MakerVaultTest is TestBase {
         fund = new InsuranceFund(vault, address(this));
         oracle = new TestnetOracleAdapter(address(this), address(this), 2e17);
         engine = new SettlementEngine(
-            address(this), address(this), address(this), address(this), BTC, vault, registry, risks, ledger, fund
+            address(this), address(this), address(this), address(this), BTC, vault, registry, risks, ledger, fund,
+            new SignerRegistry()
         );
         vault.grantRole(vault.SETTLEMENT_ROLE(), address(fund));
         ledger.grantRole(ledger.SETTLEMENT_ROLE(), address(engine));

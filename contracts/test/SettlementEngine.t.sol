@@ -7,6 +7,7 @@ import {MarketRegistry} from "../src/MarketRegistry.sol";
 import {PositionLedger} from "../src/PositionLedger.sol";
 import {RiskConfig} from "../src/RiskConfig.sol";
 import {SettlementEngine} from "../src/SettlementEngine.sol";
+import {SignerRegistry} from "../src/SignerRegistry.sol";
 import {TestnetOracleAdapter} from "../src/TestnetOracleAdapter.sol";
 import {PerpTypes} from "../src/types/PerpTypes.sol";
 import {TestBase} from "./TestBase.sol";
@@ -28,6 +29,7 @@ contract SettlementEngineTest is TestBase {
     RiskConfig private risks;
     PositionLedger private ledger;
     TestnetOracleAdapter private oracle;
+    SignerRegistry private signers;
     SettlementEngine private engine;
 
     function setUp() public {
@@ -42,8 +44,9 @@ contract SettlementEngineTest is TestBase {
         ledger = new PositionLedger(address(this));
         fund = new InsuranceFund(vault, address(this));
         oracle = new TestnetOracleAdapter(address(this), address(this), 2e17);
+        signers = new SignerRegistry();
         engine = new SettlementEngine(
-            address(this), address(this), address(this), address(this), BTC, vault, registry, risks, ledger, fund
+            address(this), address(this), address(this), address(this), BTC, vault, registry, risks, ledger, fund, signers
         );
 
         vault.grantRole(vault.SETTLEMENT_ROLE(), address(fund));
@@ -234,6 +237,57 @@ contract SettlementEngineTest is TestBase {
         engine.cancelNonce(maker.nonce);
         vm.expectRevert(SettlementEngine.InvalidNonce.selector);
         engine.settleFill(fill, maker, makerSig, taker, takerSig);
+    }
+
+    function testSessionKeySignedOrderSettles() public {
+        uint256 sessionKey = 0x5E55107;
+        address sessionSigner = vm.addr(sessionKey);
+        vm.prank(alice);
+        signers.approveSigner(sessionSigner, block.timestamp + 7 days);
+
+        (
+            PerpTypes.Fill memory fill,
+            PerpTypes.Order memory maker,,
+            PerpTypes.Order memory taker,
+            bytes memory takerSig
+        ) = _signedFill(11, ONE_BTC, PRICE);
+        bytes memory sessionSig = _sign(sessionKey, engine.hashOrder(maker));
+        engine.settleFill(fill, maker, sessionSig, taker, takerSig);
+        assertEq(ledger.getPosition(alice, BTC).size, int256(ONE_BTC));
+    }
+
+    function testExpiredOrRevokedSessionKeyIsRejected() public {
+        uint256 sessionKey = 0x5E55107;
+        address sessionSigner = vm.addr(sessionKey);
+        vm.prank(alice);
+        signers.approveSigner(sessionSigner, block.timestamp + 1 hours);
+        vm.prank(alice);
+        signers.revokeSigner(sessionSigner);
+
+        (
+            PerpTypes.Fill memory fill,
+            PerpTypes.Order memory maker,,
+            PerpTypes.Order memory taker,
+            bytes memory takerSig
+        ) = _signedFill(12, ONE_BTC, PRICE);
+        bytes memory sessionSig = _sign(sessionKey, engine.hashOrder(maker));
+        vm.expectRevert(SettlementEngine.InvalidSignature.selector);
+        engine.settleFill(fill, maker, sessionSig, taker, takerSig);
+    }
+
+    function testSignerRegistryValidatesInputs() public {
+        vm.expectRevert(SignerRegistry.InvalidSigner.selector);
+        signers.approveSigner(address(0), block.timestamp + 1 days);
+        vm.expectRevert(SignerRegistry.InvalidSigner.selector);
+        signers.approveSigner(address(this), block.timestamp + 1 days);
+        vm.expectRevert(SignerRegistry.InvalidExpiry.selector);
+        signers.approveSigner(alice, block.timestamp);
+        vm.expectRevert(SignerRegistry.InvalidExpiry.selector);
+        signers.approveSigner(alice, block.timestamp + 31 days);
+        // a delegation for someone else's account never validates this caller's orders
+        signers.approveSigner(alice, block.timestamp + 7 days);
+        assertTrue(signers.isApproved(address(this), alice));
+        assertTrue(!signers.isApproved(alice, address(this)));
     }
 
     function _fundAndDeposit(address account, uint256 amount) private {

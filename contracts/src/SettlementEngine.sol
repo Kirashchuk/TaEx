@@ -12,6 +12,7 @@ import {InsuranceFund} from "./InsuranceFund.sol";
 import {MarketRegistry} from "./MarketRegistry.sol";
 import {PositionLedger} from "./PositionLedger.sol";
 import {RiskConfig} from "./RiskConfig.sol";
+import {SignerRegistry} from "./SignerRegistry.sol";
 import {IOracleAdapter} from "./interfaces/IOracleAdapter.sol";
 import {IWithdrawalRiskHook} from "./interfaces/IWithdrawalRiskHook.sol";
 import {FixedPointMath} from "./libraries/FixedPointMath.sol";
@@ -36,6 +37,9 @@ contract SettlementEngine is AccessControl, EIP712, ReentrancyGuard, IWithdrawal
     RiskConfig public immutable riskConfig;
     PositionLedger public immutable ledger;
     InsuranceFund public immutable insuranceFund;
+    /// Session-key delegations for 1-click trading; orders may be signed by an
+    /// approved delegate instead of the account itself. Withdrawals never use it.
+    SignerRegistry public immutable signerRegistry;
     bytes32 public immutable primaryMarketId;
 
     bool public globallyPaused;
@@ -91,13 +95,14 @@ contract SettlementEngine is AccessControl, EIP712, ReentrancyGuard, IWithdrawal
         MarketRegistry registry_,
         RiskConfig riskConfig_,
         PositionLedger ledger_,
-        InsuranceFund insuranceFund_
+        InsuranceFund insuranceFund_,
+        SignerRegistry signerRegistry_
     ) EIP712("Templars Exchange", "1") {
         if (
             admin == address(0) || relay == address(0) || keeper == address(0) || pauser == address(0)
                 || primaryMarketId_ == bytes32(0) || address(vault_) == address(0) || address(registry_) == address(0)
                 || address(riskConfig_) == address(0) || address(ledger_) == address(0)
-                || address(insuranceFund_) == address(0)
+                || address(insuranceFund_) == address(0) || address(signerRegistry_) == address(0)
         ) revert InvalidAddress();
         primaryMarketId = primaryMarketId_;
         vault = vault_;
@@ -105,6 +110,7 @@ contract SettlementEngine is AccessControl, EIP712, ReentrancyGuard, IWithdrawal
         riskConfig = riskConfig_;
         ledger = ledger_;
         insuranceFund = insuranceFund_;
+        signerRegistry = signerRegistry_;
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
         _grantRole(SETTLEMENT_RELAY_ROLE, relay);
         _grantRole(KEEPER_ROLE, keeper);
@@ -330,7 +336,10 @@ contract SettlementEngine is AccessControl, EIP712, ReentrancyGuard, IWithdrawal
         if ((order.quantity > 0 && price > order.limitPrice) || (order.quantity < 0 && price < order.limitPrice)) {
             revert InvalidOrder();
         }
-        if (ECDSA.recover(orderHash, signature) != order.account) revert InvalidSignature();
+        address recovered = ECDSA.recover(orderHash, signature);
+        if (recovered != order.account && !signerRegistry.isApproved(order.account, recovered)) {
+            revert InvalidSignature();
+        }
     }
 
     function _applyFill(

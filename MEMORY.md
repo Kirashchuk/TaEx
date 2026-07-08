@@ -58,9 +58,11 @@
 - [x] Контракт `MakerVault.sol`: депозит/вивід за NAV (idle + equity оператора з `accountState`, кламп ≥0), `allocate` → `depositFor(operator)`, dead shares проти інфляційної атаки, ротація оператора лише з порожнім акаунтом; 13 forge-тестів зелені
 - [x] Бот `apps/market-maker`: драбина котирувань навколо оракула, inventory skew, бюджет маржі (matcher-гейт не бачить відкриті ордери — бот сам обмежує сукупну експозицію), post-only clamp, cancel/replace у вікні ≤5с після публікації, персист ордерів для cancel-при-рестарті, cancel-all при протухлому оракулі; 22 vitest + typecheck зелені
 - [x] Ops: `DeployMakerVault.s.sol`, `vault-ops.mjs` (status/deposit/withdraw/allocate/recall), `.env.example`, розділ в `docs/operations.md`
-- [ ] Згенерувати operator-keystore (`.runtime/keystores/`, патерн relay)
-- [ ] Задеплоїти MakerVault на Arc Testnet (потрібен газ deployer; зараз ~0.21 USDC — вистачить, деплой ~0.05) + внести адресу в manifest
-- [ ] Посіяти LP-депозит (джерело: 0xa16A…7637 ~40 USDC або faucet), allocate, запустити бота, перевірити котирування в книзі й один живий філ проти бота
+- [x] Згенерувати operator-keystore: `apps/market-maker/scripts/create-operator-wallet.mjs` → operator EOA `0x765a58cBBf6b0251fC9E22A8361c4ED84aCBf356`, keystore `.runtime/keystores/market-maker.json`, env `.runtime/market-maker.env` — 2026-07-08
+- [x] Задеплоєно MakerVault на Arc Testnet: `0xe47Aa91e18CDf323a7AeF14334f5Bb2784010e4A` (деплой ~0.055 USDC), верифіковано на Arcscan (Blockscout, Pass), внесено в manifest.json (contracts.makerVault + roles.makerVaultOperator `0x765a58cB…f356`) — 2026-07-08
+- [x] Посіяно LP-депозит 15 USDC з deployer → allocate 12 USDC на оператора → бот котирує 2×2 лоти навколо оракула; живий тейк-філ (trader A купив 2 лоти по best-ask 63514.74) settled он-чейн (operator -0.0002 BTC, trader +0.0002) — 2026-07-08
+- [x] Виявлено+пофікшено: matcher DELETE cancel тепер вимагає підписаний `CancelOrder` (Фаза 3 змерджена паралельно) — бот кидав 415 на кожен requote; додано `signCancel` (EIP-712) у бот, 0 tick-error після фіксу, чисте перекотирування без накопичення ордерів — 2026-07-08
+- [x] Результат: після одного тейку NAV 15.0→15.31, ціна шара 1.00→1.0206 (+2% LP): захоплено спред + напрямний PnL шорту (ціна впала 63.5k→62k) — 2026-07-08
 - [ ] Слідкувати за газом relay: кожен філ бота = ~0.008 USDC settleFill (пов'язано з моніторингом газу Фази 0)
 - [ ] (Опційно) LP-вкладка в web UI: deposit/withdraw/sharePrice
 - [ ] (Пізніше) EIP-1271 trading-акаунт для ваулта — разом з редеплоєм SettlementEngine під session keys (Фаза 4), прибирає кастодіальну діру operator-ключа
@@ -72,15 +74,14 @@
 - [x] Періодичний reconcile: цикл у keeper кожні 10 хв + алерт у alerts.log при mismatches — 2026-07-08
 
 ### Фаза 4 — Повнота торгівлі
-- [ ] Market ордери (кнопка в UI існує, disabled; потрібна підтримка в matcher — IOC проти книги)
-- [ ] Post-only ордери
-- [ ] Trigger orders / TP-SL (вкладка в UI вже є)
-- [ ] Вибір відсотка алокації (25/50/75/100% — зараз декоративний)
-- [ ] **1-click trading: session key на 7 днів (per браузер+девайс)** — додано 2026-07-06 на запит користувача:
-  - [ ] Контракт: SignerRegistry (`approveSigner(sessionKey, expiry)` / `revokeSigner`) + перевірка в SettlementEngine: `recovered == account || registry.isApproved(account, recovered)`. Контракти immutable → потрібен редеплой SettlementEngine + перегрант ролей у vault/ledger + оновлення manifest (на testnet — ок).
-  - [ ] Matcher: `domain.rs::verify_inner` приймає підпис session key; реєстр делегацій живиться подіями SignerRegistry через indexer → risk-snapshot канал (аналогічно колатералу).
-  - [ ] Web: кнопка «Enable 1-click trading (7d)» → генерація ефемерного ключа (viem `generatePrivateKey`), приватний ключ у localStorage (це і дає прив'язку до браузера+девайса), одна tx `approveSigner`, далі ордери підписуються тихо без попапів гаманця. Показ залишку часу + кнопка Revoke.
-  - [ ] Безпека: session key НЕ може виводити кошти (withdraw іде напряму з гаманця у vault — не чіпаємо); при XSS-крадіжці ключа зловмисник може лише торгувати маржею до expiry/revoke. Задокументувати в threat-model.
+- [x] Market ордери: `TimeInForce::Ioc` в matcher (незматчений залишок відкидається, не resting) + UI кнопка Market (IOC зі слippage-межею ±1% від mark) — 2026-07-08
+- [x] Post-only ордери: `post_only` в matcher (reject `PostOnlyWouldCross` якщо перетинає книгу) + UI — 2026-07-08
+- [x] Trigger orders / TP-SL: `TriggerOrder` (Above/Below) у matcher, promote при перетині mark у risk-снапшоті (`note_mark`), `/v1/triggers` POST/GET/DELETE, replay у журналі; UI вкладка Trigger + панель Trigger orders з Cancel — 2026-07-08
+- [x] Вибір % алокації: 25/50/75/100 рахує розмір з колатералу/IMR/ціни (лот-округлення) — 2026-07-08
+- [x] **1-click trading (session keys)** — задеплоєно і доведено наживо (див. нижче)
+  - [x] Контракт `SignerRegistry` (approveSigner/revokeSigner, MAX 30д) + SettlementEngine перевіряє `recovered==account || registry.isApproved`; редеплой engine на Arc (нова адреса `0xf0AaA582…77b7`, registry `0x649B6ae7…28D3`), ролі перенесено, manifest+shared+stack.env оновлено — 2026-07-08
+  - [x] Matcher: `verify_delegated` приймає session-key підпис; делегації живляться подіями SignerRegistry через indexer (`signer_delegations`) → risk-снапшот (`approvedSigners`) — 2026-07-08
+  - [x] Web: `useSessionKey` (ефемерний ключ у localStorage per browser+device) + `SessionKeyPanel` (Enable 7d / Revoke / залишок часу); ордери підписуються тихо session-key при активній сесії — 2026-07-08
 
 ### Фаза 5 — Надійність і онбординг
 - [x] Верифікація всіх 7 контрактів у скані (arcscan.app = Blockscout) — зроблено 2026-07-07 (див. журнал). Після редеплою SettlementEngine (session keys / EIP-1271) — верифікувати заново.
@@ -148,6 +149,19 @@
 
 **Наступний крок:** Фаза MM — keystore оператора, деплой, LP-посів, живий запуск бота (див. чекбокси фази).
 
+### 2026-07-08 — Ітерація: маркетмейкінг-ваулт запущено наживо
+**Виконано:**
+- Operator EOA `0x765a58cBBf6b0251fC9E22A8361c4ED84aCBf356` (keystore `.runtime/keystores/market-maker.json`, `create-operator-wallet.mjs`). Користувач поповнив газ: deployer ~10, relay ~5, keeper ~1.2, operator ~1 USDC.
+- Задеплоєно `MakerVault` = `0xe47Aa91e18CDf323a7AeF14334f5Bb2784010e4A` (forge script, ~0.055 USDC), верифіковано на Arcscan (Blockscout, Pass — конструктор abi-encoded 5 адрес). Внесено в manifest (`contracts.makerVault`, `roles.makerVaultOperator`).
+- LP-посів: deposit 15 USDC з deployer → 15 шарів (перший депозит, 1000 dead shares спалено), allocate 12 USDC → operator exchange collateral. Бот запущено з operator keystore — котирує 2 рівні × 2 лоти обабіч оракула.
+- Живий тейк проти бота (`take-quote.tmp.mjs`): trader A купив 2 лоти по best-ask 63514.74, settled он-чейн — operator −0.0002 BTC, trader +0.0002. Relay сетлмент через keeper-фандинг маржі трейдера (keeper nonce, не deployer — deployer зайнятий оракулом).
+- **Результат ваулта:** ціна впала 63.5k→62k, шорт оператора в прибутку → NAV 15.0→15.31, ціна шара 1.00→**1.0206 (+2% LP)**. Захоплено спред + напрямний PnL.
+
+**Знайдено+пофікшено:**
+- Matcher DELETE `/v1/orders/{acc}/{id}` тепер вимагає JSON-тіло з підписаним `CancelOrder` (Фаза-3 безпека змерджена паралельно, `SignerRegistry` з'явився в конструкторі SettlementEngine у коді — але задеплоєний двигун 0x3571 ще СТАРИЙ, редеплою не було; MakerVault чіпає лише `accountState`, тож сумісний). Бот кидав 415 на кожен requote → додано `signCancel` (EIP-712) у `orders.ts`/`matcher.ts`/`main.ts`, ребілд. Після фіксу: 0 tick-error, чисте перекотирування, книга не накопичує ордери (рівно 2+2). 22 vitest + typecheck зелені.
+
+**Наступний крок:** доробити відкриті чекбокси Фази MM (моніторинг газу relay під філи бота; опційно LP-вкладка в UI). tmp-скрипт `apps/market-maker/scripts/take-quote.tmp.mjs` — оформити або видалити (Фаза 5).
+
 ### 2026-07-07 — Ітерація: верифікація контрактів у скані
 **Виконано:**
 - Усі 7 контрактів верифіковано на arcscan.app і підтверджено незалежно через API сканера (`is_verified=true`): SettlementEngine, CollateralVault, MarketRegistry, RiskConfig, PositionLedger, InsuranceFund, TestnetOracleAdapter.
@@ -204,6 +218,25 @@
 - Живі перевірки на запущеному стеку: сміттєвий підпис → 401; без body → 415; burst 15 cancel → 429; Origin evil.example → без ACAO; Origin 127.0.0.1:5173 → ACAO ок; netstat: relay тільки 127.0.0.1:8787. Rust 13/13 (нові: digest-вектор, verify_cancel вікно+підробка, rate limiter, API 401), web 6/6, relay 5/5.
 
 **Наступний крок:** Фаза 4 — повнота торгівлі (market/post-only/TP-SL/алокація/1-click session keys).
+
+### 2026-07-08 — Ітерація: Фаза 4 закрита (повнота торгівлі + 1-click session keys)
+**Виконано:**
+- Matcher типи ордерів: `TimeInForce::Ioc` (market — залишок відкидається), `post_only` (reject при перетині), `TriggerOrder`/`note_mark` (TP-SL, promote при перетині mark з risk-снапшоту), `/v1/triggers` POST/GET/DELETE + replay. Rust 17/17.
+- Web OrderTicket переписано: 4 типи (Limit/Market/Post only/Trigger), реальна алокація 25/50/75/100 (розмір з колатерал/IMR/ціна, лот-округлення), trigger-напрям, панель Trigger orders у BottomPanel з Cancel.
+- **1-click session keys — повний вертикальний зріз, доведено наживо:**
+  - `SignerRegistry.sol` (approveSigner/revokeSigner, cap 30д) + SettlementEngine `_validateOrder` = `recovered==account || registry.isApproved`. Forge 30/30 (нові: session settles, expired/revoked rejected, input validation).
+  - **Редеплой engine на Arc**: SignerRegistry `0x649B6ae7…28D3` (tx 0xca8a72e8), новий SettlementEngine `0xf0AaA582…77b7` (tx 0xa06987b4), `RedeployEngineSignerRegistry.s.sol` перенесла SETTLEMENT_ROLE (ledger+fund) на новий engine, repoint vault risk hook, revoke старого — верифіковано on-chain. Старий engine `0x3571bab2…` → `supersededSettlementEngine`. manifest.json + shared `ARC_TESTNET_DEPLOYMENT` + stack.env (SETTLEMENT_ENGINE + SIGNER_REGISTRY) оновлено. Позиції/колатерал перенеслися (ledger/vault незмінні), fundingIndex скинувся 0 (був 0).
+  - Matcher `verify_delegated` (AccountOrDelegate) + replay `TrustJournal`; делегації: indexer подій SignerRegistry → `signer_delegations` → relay risk PUT `approvedSigners` → matcher `delegations` map. Rust-вектор session-key підпису.
+  - Web `useSessionKey` (ефемерний ключ localStorage per browser+device) + `SessionKeyPanel` (Enable 7d → одна tx approveSigner → тихий підпис; Revoke; залишок часу). OrderTicket підписує session-key при активній сесії.
+  - **Наскрізний live-доказ** (`e2e-session-key-arc-testnet.mjs`): approve on-chain → indexer→relay→matcher → matcher ПРИЙНЯВ ордер підписаний session-key (200) → owner-cancel (204) → revoke. status:passed.
+- Прибрано 4 tmp-скрипти (live-trade-session/verify-onchain/set-risk/take-quote) — Фаза 5 частково.
+- threat-model.md: секції «Network exposure invariant» (Фаза 3) і «1-click trading session keys» (blast radius = лише маржа до expiry/revoke, не withdraw).
+
+**Ключова знахідка (у пам'ять [[arc-testnet-gas-quirks]]):** Arc base fee НЕ завжди 20 gwei — стрибнув до 73 gwei на кілька хв 2026-07-08; усі 21-gwei tx (оракул/keeper/relay/e2e) зависли в мемпулі до спаду. Симптом: pending>latest без реверту. Діагностувати `getBlock('latest').baseFeePerGas` перед тим як шукати баг коду.
+
+**Гардкод-фікси по ходу:** forge не в PATH → встановлено stable у `~/.foundry/bin` (1.5.1) + vendored `.tools/foundry` (1.7.1); stack.env містить шляхи з пробілами (не сорсити в bash — читати grep+cut); matcher journal cut-over при зміні engine domain (архівовано `matcher-final.pre-engine-redeploy-*.jsonl`, replay тепер TrustJournal); e2e retry: усі 422 retryable (делегація пропагує через indexer→relay lag), reduce-only sell щоб пройти risk-гейт незалежно від маржі.
+
+**Наступний крок:** Фаза 5 — алерти метрик, бекап журналу+відновлення, онбординг-інструкція трейдера.
 
 ---
 
