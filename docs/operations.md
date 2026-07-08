@@ -32,6 +32,18 @@ Manual order, when starting pieces individually:
 4. Rebuild projections through authenticated `POST /v1/admin/rebuild`, then require a clean reconciliation.
 5. Resume only after oracle freshness, relay nonce, roles, reserve, cursor, and journal replay are verified.
 
+## Monitoring and alerts
+
+- `scripts/metrics-alerter.mjs` (started by `start-stack.ps1`) polls the relay/indexer `/metrics` every `METRICS_POLL_SECONDS` and appends an alert to `.runtime/alerts.log` when `templars_relay_enabled` drops to 0, `templars_indexer_lag_blocks` exceeds `INDEXER_LAG_ALERT_BLOCKS` (default 50), or `templars_relay_failed_total` rises. Recovery is logged so the file is not spammed.
+- The oracle supervisor and keeper write to the same `.runtime/alerts.log` (low gas, stale reserve, reconcile mismatches). Tail that one file to see every operational alert.
+
+## Journal backup and restore
+
+- The matcher journal (`.runtime/matcher-final.jsonl`) is the matcher's source of truth: on restart it verifies the SHA-256 hash chain and replays accepted commands to rebuild the book. Positions and collateral are on-chain and independent of the journal; only resting orders live solely in it.
+- Back up with `pnpm journal:backup` (or `scripts/backup-journal.ps1 -Prune 20`): writes a timestamped copy plus a `.sha256` under `.runtime/journal-backups/`. Schedule it (Task Scheduler / cron) for periodic snapshots.
+- **Restore procedure**: stop the matcher (`scripts/stop-stack.ps1`), verify the backup (`Get-FileHash` against its `.sha256`), copy it over `.runtime/matcher-final.jsonl`, then start the stack. The matcher re-verifies the chain and replays on boot; a corrupt/truncated journal fails fast at startup rather than serving a bad book. Verified: backup + checksum match on 2026-07-08.
+- On an engine redeploy (EIP-712 domain change) the old journal's signatures no longer match the new domain — archive it (`matcher-final.pre-*.jsonl`) and start fresh instead of replaying across the cut-over.
+
 ## Recovery and rollback
 
 - Matcher restart verifies the SHA-256 journal chain and deterministically replays accepted commands.

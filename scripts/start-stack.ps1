@@ -155,6 +155,10 @@ if ($SkipKeeper) {
   else { Write-Warning "keeper did not report startup - check $keeperLog and .runtime/keeper.err.log" }
 }
 
+# --- 5b. Metrics alerter --------------------------------------------------------
+$pids.metrics = Start-Logged "metrics-alerter" "node" @((Join-Path $PSScriptRoot "metrics-alerter.mjs"))
+Write-Host "[ok] metrics alerter watching relay/indexer health -> .runtime/alerts.log" -ForegroundColor Green
+
 # --- 6. Web --------------------------------------------------------------------
 if (-not $SkipWeb) {
   $viteBin = Join-Path $root "apps\web\node_modules\vite\bin\vite.js"

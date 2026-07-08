@@ -17,6 +17,7 @@
     "keeper": "node apps/relay-indexer/scripts/keeper.mjs",
     "stack:start": "powershell -ExecutionPolicy Bypass -File scripts/start-stack.ps1",
     "stack:stop": "powershell -ExecutionPolicy Bypass -File scripts/stop-stack.ps1",
+    "journal:backup": "powershell -ExecutionPolicy Bypass -File scripts/backup-journal.ps1",
     "dev": "pnpm --parallel --filter @templars/relay-indexer --filter @templars/web dev"
   },
   "devDependencies": {

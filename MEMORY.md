@@ -84,11 +84,11 @@
   - [x] Web: `useSessionKey` (ефемерний ключ у localStorage per browser+device) + `SessionKeyPanel` (Enable 7d / Revoke / залишок часу); ордери підписуються тихо session-key при активній сесії — 2026-07-08
 
 ### Фаза 5 — Надійність і онбординг
-- [x] Верифікація всіх 7 контрактів у скані (arcscan.app = Blockscout) — зроблено 2026-07-07 (див. журнал). Після редеплою SettlementEngine (session keys / EIP-1271) — верифікувати заново.
-- [ ] Алерти на метрики: templars_indexer_lag_blocks, templars_relay_failed_total, relay_enabled
-- [ ] Бекап журналу matcher (`.runtime/matcher-final.jsonl`) + перевірена процедура відновлення
-- [ ] Інструкція для трейдерів: отримати testnet USDC (faucet), газ, депозит, перший ордер
-- [ ] Оформити або видалити tmp-скрипти: `apps/relay-indexer/scripts/live-trade-session.tmp.mjs`, `verify-onchain.tmp.mjs` (зараз untracked)
+- [x] Верифікація всіх 7 контрактів у скані (arcscan.app = Blockscout) — зроблено 2026-07-07 (див. журнал). **TODO: верифікувати новий SettlementEngine `0xf0AaA582…77b7` + SignerRegistry `0x649B6ae7…28D3` після редеплою Фази 4.**
+- [x] Алерти на метрики: `scripts/metrics-alerter.mjs` (relay_enabled=0 / indexer_lag_blocks>50 / relay_failed_total↑) → `.runtime/alerts.log`, старт зі start-stack; перевірено наживо — 2026-07-08
+- [x] Бекап журналу matcher: `scripts/backup-journal.ps1` (таймстемп + .sha256, -Prune), `pnpm journal:backup`, процедура відновлення в operations.md; бекап+verify перевірено — 2026-07-08
+- [x] Інструкція для трейдерів: `docs/runbooks/trader-onboarding.md` (мережа, faucet, депозит, типи ордерів, 1-click, вивід, troubleshooting) — 2026-07-08
+- [x] Прибрано tmp-скрипти (live-trade-session/verify-onchain/set-risk/take-quote) — 2026-07-08
 - [ ] (Опційно) Другий ринок ETH-PERP
 - [ ] (Опційно) Хостинг за межами LAN — тільки після Фази 3
 
@@ -237,6 +237,18 @@
 **Гардкод-фікси по ходу:** forge не в PATH → встановлено stable у `~/.foundry/bin` (1.5.1) + vendored `.tools/foundry` (1.7.1); stack.env містить шляхи з пробілами (не сорсити в bash — читати grep+cut); matcher journal cut-over при зміні engine domain (архівовано `matcher-final.pre-engine-redeploy-*.jsonl`, replay тепер TrustJournal); e2e retry: усі 422 retryable (делегація пропагує через indexer→relay lag), reduce-only sell щоб пройти risk-гейт незалежно від маржі.
 
 **Наступний крок:** Фаза 5 — алерти метрик, бекап журналу+відновлення, онбординг-інструкція трейдера.
+
+### 2026-07-08 — Ітерація: Фаза 5 закрита (надійність і онбординг) — ПЛАН ЗАПУСКУ ВИКОНАНО
+**Виконано:**
+- `scripts/metrics-alerter.mjs`: полінг relay/matcher `/metrics`, алерт у `.runtime/alerts.log` при relay_enabled=0 / indexer_lag>50 / relay_failed_total↑ (once-on-transition + recovery-лог); старт зі start-stack. Перевірено наживо (relay_enabled=1, lag=0, failed=0).
+- `scripts/backup-journal.ps1` + `pnpm journal:backup`: таймстемп-копія journal + .sha256, -Prune N. Перевірено: бекап 144KB, checksum match. Процедура відновлення в operations.md (stop → verify → copy → start; matcher replay на бут).
+- `docs/runbooks/trader-onboarding.md`: повний онбординг (Arc network, faucet, депозит, 4 типи ордерів, алокація, 1-click session key, вивід, troubleshooting з газовим спайком).
+- operations.md: секції Monitoring/alerts і Journal backup&restore.
+- tmp-скрипти прибрані (Фаза 4).
+
+**Стан:** усі 6 фаз плану запуску (0–5) закриті. Опційне (ETH-PERP, зовнішній хостинг) лишається в backlog. Стек піднімається одним `scripts/start-stack.ps1` (postgres→matcher→relay→keeper→metrics-alerter→web) + супервізований оракул.
+
+**Незавершений хвіст (не блокує запуск):** новий SettlementEngine/SignerRegistry потребують верифікації в Arcscan; orphaned session-key делегації в БД від крешнутих e2e-ранів (нешкідливі, expire 7д); користувач паралельно будує web TradeHistory (useAllFills/fetchAccount/TradeHistory.tsx — його гілка, не чіпав).
 
 ---
 
