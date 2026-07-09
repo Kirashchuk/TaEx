@@ -82,8 +82,16 @@ export function OrderTicket({ markPrice }: { markPrice: number }) {
         timeInForce: kind === "market" ? "ioc" : "gtc",
         postOnly: kind === "postOnly",
       };
+      // The matcher types nonce/expiry as u64 (JSON numbers); everything else fixed-point
+      // is a decimal string. Both fit in a JS safe integer, so emit them as numbers.
       const serialize = (payload: unknown) =>
-        JSON.stringify(payload, (_, value) => (typeof value === "bigint" ? value.toString() : value));
+        JSON.stringify(payload, (key, value) =>
+          typeof value === "bigint"
+            ? key === "nonce" || key === "expiry"
+              ? Number(value)
+              : value.toString()
+            : value,
+        );
       let response: Response;
       if (kind === "trigger") {
         const trigger = Number(triggerPrice);
