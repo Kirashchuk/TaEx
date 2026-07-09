@@ -157,6 +157,11 @@ pub struct Matcher {
     fills: Vec<MatchFill>,
     triggers: HashMap<(String, String), TriggerOrder>,
     last_mark: Option<i128>,
+    /// Max age (seconds) of a risk snapshot the matcher will trade against. Kept below the
+    /// on-chain maxOracleAge (30s) so an accepted order still settles before the oracle
+    /// goes stale on-chain. Configurable via RISK_MAX_AGE_SECONDS; the tight default made
+    /// the accept window ~5s out of each oracle interval, rejecting most manual orders.
+    risk_max_age_secs: u64,
     events: broadcast::Sender<EngineEvent>,
 }
 
@@ -166,6 +171,10 @@ impl Matcher {
             OrderVerifier::new(verifying_contract).context("invalid verifying contract")?;
         let (journal, records) = Journal::open(journal_path)?;
         let (events, _) = broadcast::channel(1024);
+        let risk_max_age_secs = env::var("RISK_MAX_AGE_SECONDS")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(20);
         let mut matcher = Self {
             verifier,
             journal,
@@ -177,6 +186,7 @@ impl Matcher {
             fills: Vec::new(),
             triggers: HashMap::new(),
             last_mark: None,
+            risk_max_age_secs,
             events,
         };
         matcher.replay(records)?;
@@ -190,7 +200,10 @@ impl Matcher {
             order.client_order_id.to_lowercase(),
         );
         let empty = HashSet::new();
-        let delegates = self.delegations.get(&order.account.to_lowercase()).unwrap_or(&empty);
+        let delegates = self
+            .delegations
+            .get(&order.account.to_lowercase())
+            .unwrap_or(&empty);
         let verified_pre = self
             .verifier
             .verify_delegated(order.clone(), 0, delegates)
@@ -229,7 +242,7 @@ impl Matcher {
             .get(&order.account.to_lowercase())
             .cloned()
             .unwrap_or_default();
-        if !snapshot.accepts(&order, 5) {
+        if !snapshot.accepts(&order, self.risk_max_age_secs) {
             self.journal
                 .append(
                     "place",
@@ -262,7 +275,10 @@ impl Matcher {
         let key = trigger_key(&trigger.order.account, &trigger.order.client_order_id);
         // verify the embedded order now so a bad signature never sits armed
         let empty = HashSet::new();
-        let delegates = self.delegations.get(&trigger.order.account.to_lowercase()).unwrap_or(&empty);
+        let delegates = self
+            .delegations
+            .get(&trigger.order.account.to_lowercase())
+            .unwrap_or(&empty);
         self.verifier
             .verify_delegated(trigger.order.clone(), 0, delegates)
             .map_err(|e| {
@@ -274,11 +290,15 @@ impl Matcher {
                 ApiError::Validation(e.to_string())
             })?;
         if trigger.trigger_price <= 0 {
-            return Err(ApiError::Validation("trigger price must be positive".to_owned()));
+            return Err(ApiError::Validation(
+                "trigger price must be positive".to_owned(),
+            ));
         }
         if self.triggers.contains_key(&key)
             || self.seen_client_ids.contains(&key)
-            || self.book.has_order(&trigger.order.account, &trigger.order.client_order_id)
+            || self
+                .book
+                .has_order(&trigger.order.account, &trigger.order.client_order_id)
         {
             return Err(ApiError::Book(BookError::DuplicateOrder));
         }
@@ -294,7 +314,15 @@ impl Matcher {
     }
 
     pub fn cancel_trigger(&mut self, cancel: SignedCancel) -> Result<(), ApiError> {
-        if let Err(error) = self.verifier.verify_cancel(&cancel, 120) {
+        let empty = HashSet::new();
+        let delegates = self
+            .delegations
+            .get(&cancel.account.to_lowercase())
+            .unwrap_or(&empty);
+        if let Err(error) = self
+            .verifier
+            .verify_cancel_delegated(&cancel, 120, delegates)
+        {
             return Err(match error {
                 crate::domain::DomainError::Expired => {
                     ApiError::Validation("cancel timestamp outside the allowed window".to_owned())
@@ -337,7 +365,9 @@ impl Matcher {
             .map(|(key, _)| key.clone())
             .collect();
         for key in due {
-            let Some(trigger) = self.triggers.get(&key).cloned() else { continue };
+            let Some(trigger) = self.triggers.get(&key).cloned() else {
+                continue;
+            };
             if trigger.order.expiry < unix_time() {
                 self.triggers.remove(&key);
                 let _ = self.journal.append(
@@ -367,7 +397,16 @@ impl Matcher {
     }
 
     pub fn cancel_signed(&mut self, cancel: SignedCancel) -> Result<(), ApiError> {
-        if let Err(error) = self.verifier.verify_cancel(&cancel, 120) {
+        let verify = {
+            let empty = HashSet::new();
+            let delegates = self
+                .delegations
+                .get(&cancel.account.to_lowercase())
+                .unwrap_or(&empty);
+            self.verifier
+                .verify_cancel_delegated(&cancel, 120, delegates)
+        };
+        if let Err(error) = verify {
             let _ = self.journal.append(
                 "cancel",
                 serde_json::to_value(&cancel).unwrap_or(Value::Null),
@@ -707,7 +746,9 @@ mod tests {
 
     #[tokio::test]
     async fn trigger_orders_promote_on_mark_cross() {
-        use crate::domain::{RiskSnapshot, SignedOrder, TimeInForce, TriggerDirection, TriggerOrder, unix_time};
+        use crate::domain::{
+            RiskSnapshot, SignedOrder, TimeInForce, TriggerDirection, TriggerOrder, unix_time,
+        };
         let directory = tempdir().expect("temp directory").keep();
         // domain matches the ethers-signed vector below
         let mut matcher = Matcher::open(

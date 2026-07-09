@@ -219,7 +219,12 @@ impl OrderVerifier {
         received_sequence: u64,
         delegates: &std::collections::HashSet<String>,
     ) -> Result<VerifiedOrder, DomainError> {
-        self.verify_inner(order, received_sequence, true, SignerCheck::AccountOrDelegate(delegates))
+        self.verify_inner(
+            order,
+            received_sequence,
+            true,
+            SignerCheck::AccountOrDelegate(delegates),
+        )
     }
 
     pub fn verify_for_replay(
@@ -257,7 +262,8 @@ impl OrderVerifier {
             let recovered = signature
                 .recover(digest)
                 .map_err(|_| DomainError::InvalidSignature)?;
-            let expected = Address::from_str(&order.account).map_err(|_| DomainError::InvalidHex)?;
+            let expected =
+                Address::from_str(&order.account).map_err(|_| DomainError::InvalidHex)?;
             let authorized = recovered == expected
                 || match signer_check {
                     SignerCheck::AccountOrDelegate(delegates) => {
@@ -276,7 +282,33 @@ impl OrderVerifier {
         })
     }
 
-    pub fn verify_cancel(&self, cancel: &SignedCancel, max_skew_secs: u64) -> Result<(), DomainError> {
+    /// Cancel authorized only by the account's own signature.
+    pub fn verify_cancel(
+        &self,
+        cancel: &SignedCancel,
+        max_skew_secs: u64,
+    ) -> Result<(), DomainError> {
+        self.verify_cancel_inner(cancel, max_skew_secs, None)
+    }
+
+    /// Cancel authorized by the account itself or one of its currently-delegated
+    /// session keys — symmetric with `verify_delegated` for placement, so a bot that
+    /// signs orders on a vault's behalf can also cancel them.
+    pub fn verify_cancel_delegated(
+        &self,
+        cancel: &SignedCancel,
+        max_skew_secs: u64,
+        delegates: &std::collections::HashSet<String>,
+    ) -> Result<(), DomainError> {
+        self.verify_cancel_inner(cancel, max_skew_secs, Some(delegates))
+    }
+
+    fn verify_cancel_inner(
+        &self,
+        cancel: &SignedCancel,
+        max_skew_secs: u64,
+        delegates: Option<&std::collections::HashSet<String>>,
+    ) -> Result<(), DomainError> {
         let now = unix_time();
         if cancel.timestamp > now.saturating_add(max_skew_secs)
             || cancel.timestamp < now.saturating_sub(max_skew_secs)
@@ -290,7 +322,9 @@ impl OrderVerifier {
             .recover(digest)
             .map_err(|_| DomainError::InvalidSignature)?;
         let expected = Address::from_str(&cancel.account).map_err(|_| DomainError::InvalidHex)?;
-        if recovered != expected {
+        let authorized = recovered == expected
+            || delegates.is_some_and(|set| set.contains(&format!("{recovered:#x}")));
+        if !authorized {
             return Err(DomainError::InvalidSignature);
         }
         Ok(())
@@ -445,7 +479,11 @@ mod tests {
 
         let mut delegates = HashSet::new();
         delegates.insert("0xd12cb381540c374efcaba333e38e071e4ed58e7d".to_owned());
-        assert!(verifier.verify_delegated(order.clone(), 0, &delegates).is_ok());
+        assert!(
+            verifier
+                .verify_delegated(order.clone(), 0, &delegates)
+                .is_ok()
+        );
 
         // an unrelated delegate does not authorize the order
         let mut other = HashSet::new();
@@ -493,6 +531,44 @@ mod tests {
         assert!(matches!(
             verifier.verify_cancel(&cancel, 120),
             Err(DomainError::Expired)
+        ));
+    }
+
+    #[test]
+    fn verify_cancel_delegated_accepts_session_key_but_verify_cancel_rejects_it() {
+        use std::collections::HashSet;
+        let verifier =
+            OrderVerifier::new("0xA4AD4f68d0b91CFD19687c881e50f3A00242828c").expect("verifier");
+        // Cancel for vault account 0x..EE signed by session key 0x1479..9325 (ethers vector).
+        let cancel = SignedCancel {
+            account: "0x00000000000000000000000000000000000000EE".to_owned(),
+            client_order_id: "0x0000000000000000000000000000000000000000000000000000000000000042"
+                .to_owned(),
+            timestamp: 1_800_000_000,
+            signature: "0x7575869ce3875739016552f53c1a43f65a9d43614839a3f6a8f18d7982ed354467b67a9c27bdef57d805d68b6b3a24c23d8d711edc5aec3293c1813b4862c1641b".to_owned(),
+        };
+
+        // account-only path rejects: the signer is not the account
+        assert!(matches!(
+            verifier.verify_cancel(&cancel, u64::MAX),
+            Err(DomainError::InvalidSignature)
+        ));
+
+        // with the signer delegated, the cancel is authorized
+        let mut delegates = HashSet::new();
+        delegates.insert("0x14791697260e4c9a71f18484c9f997b308e59325".to_owned());
+        assert!(
+            verifier
+                .verify_cancel_delegated(&cancel, u64::MAX, &delegates)
+                .is_ok()
+        );
+
+        // an unrelated delegate does not authorize the cancel
+        let mut other = HashSet::new();
+        other.insert("0x000000000000000000000000000000000000dead".to_owned());
+        assert!(matches!(
+            verifier.verify_cancel_delegated(&cancel, u64::MAX, &other),
+            Err(DomainError::InvalidSignature)
         ));
     }
 

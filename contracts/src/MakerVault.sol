@@ -8,18 +8,27 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {CollateralVault} from "./CollateralVault.sol";
 import {SettlementEngine} from "./SettlementEngine.sol";
+import {SignerRegistry} from "./SignerRegistry.sol";
 import {PerpTypes} from "./types/PerpTypes.sol";
 
-/// LP vault backing the market-making operator account (see ADR-0005).
-/// Shares are priced at NAV = idle USDC held here + the operator account's
-/// exchange equity (collateral + unrealized PnL, clamped at zero). Funds move
-/// to the operator via CollateralVault.depositFor and come back when the
-/// operator EOA calls CollateralVault.withdraw(amount, address(this)).
-/// The operator account must hold nothing but vault funds or NAV is wrong.
+/// LP vault backing an automated market-maker (ADR-0005, v2 self-custody).
+///
+/// The vault contract is itself the exchange trading account: LP deposits are held
+/// as ERC20 shares, `allocate` moves idle USDC into the vault's OWN exchange
+/// collateral, and the market-making bot signs orders on the vault's behalf using a
+/// session key delegated through SignerRegistry. That key can sign orders but cannot
+/// move funds — withdrawals only ever leave via `withdraw` (LPs, pro-rata from idle)
+/// or `deallocate` (manager, exchange collateral back to idle). A compromised session
+/// key can trade the margin until revoked, but custody never leaves the vault.
+///
+/// NAV = idle USDC + max(0, the vault account's exchange equity), read from
+/// SettlementEngine.accountState(address(this)); it reverts while the oracle is stale,
+/// so deposits and withdrawals fail closed during oracle outages.
 contract MakerVault is ERC20, AccessControl, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
-    bytes32 public constant OPERATOR_ROLE = keccak256("OPERATOR_ROLE");
+    /// Treasury + session-key management (allocate/deallocate, approve/revoke signers).
+    bytes32 public constant MANAGER_ROLE = keccak256("MANAGER_ROLE");
     /// Burned on the first deposit so share price cannot be inflated by a dust founder.
     uint256 public constant DEAD_SHARES = 1_000;
     address private constant DEAD_ADDRESS = address(0xdead);
@@ -27,7 +36,10 @@ contract MakerVault is ERC20, AccessControl, ReentrancyGuard {
     IERC20 public immutable asset;
     CollateralVault public immutable collateralVault;
     SettlementEngine public immutable engine;
-    address public operator;
+    SignerRegistry public immutable signerRegistry;
+    /// Latest session signer approved by the vault, for monitoring (not authoritative;
+    /// SignerRegistry is the source of truth).
+    address public sessionSigner;
     bool public depositsPaused;
 
     error InvalidAddress();
@@ -35,27 +47,33 @@ contract MakerVault is ERC20, AccessControl, ReentrancyGuard {
     error DepositsPaused();
     error VaultInsolvent();
     error InsufficientIdle();
-    error OperatorStillFunded();
 
     event LiquidityDeposited(address indexed lp, uint256 amount, uint256 shares);
     event LiquidityWithdrawn(address indexed lp, uint256 shares, uint256 amount);
-    event Allocated(address indexed operator, uint256 amount);
-    event OperatorUpdated(address indexed previousOperator, address indexed newOperator);
+    event Allocated(uint256 amount);
+    event Deallocated(uint256 amount);
+    event SessionSignerApproved(address indexed signer, uint256 expiry);
+    event SessionSignerRevoked(address indexed signer);
     event DepositsPausedSet(bool paused);
 
-    constructor(IERC20 asset_, CollateralVault collateralVault_, SettlementEngine engine_, address admin, address operator_)
-        ERC20("Templars Maker Vault", "tMKR")
-    {
+    constructor(
+        IERC20 asset_,
+        CollateralVault collateralVault_,
+        SettlementEngine engine_,
+        SignerRegistry signerRegistry_,
+        address admin,
+        address manager
+    ) ERC20("Templars Maker Vault", "tMKR") {
         if (
             address(asset_) == address(0) || address(collateralVault_) == address(0) || address(engine_) == address(0)
-                || admin == address(0) || operator_ == address(0)
+                || address(signerRegistry_) == address(0) || admin == address(0) || manager == address(0)
         ) revert InvalidAddress();
         asset = asset_;
         collateralVault = collateralVault_;
         engine = engine_;
-        operator = operator_;
+        signerRegistry = signerRegistry_;
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
-        _grantRole(OPERATOR_ROLE, operator_);
+        _grantRole(MANAGER_ROLE, manager);
     }
 
     /// Shares use the asset's 6-decimal scale.
@@ -63,12 +81,10 @@ contract MakerVault is ERC20, AccessControl, ReentrancyGuard {
         return 6;
     }
 
-    /// Idle USDC plus operator exchange equity. Reverts while the oracle is
-    /// stale (accountState needs a valid price) — deposits and withdrawals
-    /// fail closed during oracle outages.
+    /// Idle USDC plus the vault account's exchange equity (clamped at zero).
     function totalAssets() public view returns (uint256) {
         uint256 idle = asset.balanceOf(address(this));
-        (,, int256 equity,,) = engine.accountState(operator);
+        (,, int256 equity,,) = engine.accountState(address(this));
         return equity > 0 ? idle + uint256(equity) : idle;
     }
 
@@ -77,12 +93,14 @@ contract MakerVault is ERC20, AccessControl, ReentrancyGuard {
         if (receiver == address(0)) revert InvalidAddress();
         if (amount == 0) revert InvalidAmount();
         uint256 supply = totalSupply();
-        uint256 nav = totalAssets();
         if (supply == 0) {
+            // First deposit sets the 1:1 share price; no NAV read, so it works even
+            // while the oracle is stale (an empty vault has no exchange equity anyway).
             if (amount <= DEAD_SHARES) revert InvalidAmount();
             shares = amount - DEAD_SHARES;
             _mint(DEAD_ADDRESS, DEAD_SHARES);
         } else {
+            uint256 nav = totalAssets();
             if (nav == 0) revert VaultInsolvent();
             shares = (amount * supply) / nav;
             if (shares == 0) revert InvalidAmount();
@@ -92,8 +110,8 @@ contract MakerVault is ERC20, AccessControl, ReentrancyGuard {
         emit LiquidityDeposited(receiver, amount, shares);
     }
 
-    /// Pays out of idle balance only; if the operator has everything allocated
-    /// the LP must wait for a recall (the bot keeps an idle buffer).
+    /// Pays out of idle balance only; if collateral is deployed on the exchange the
+    /// manager must `deallocate` first (the bot keeps an idle buffer).
     function withdraw(uint256 shares, address receiver) external nonReentrant returns (uint256 amount) {
         if (receiver == address(0)) revert InvalidAddress();
         if (shares == 0) revert InvalidAmount();
@@ -105,25 +123,33 @@ contract MakerVault is ERC20, AccessControl, ReentrancyGuard {
         emit LiquidityWithdrawn(msg.sender, shares, amount);
     }
 
-    /// Moves idle USDC into the operator's exchange collateral.
-    function allocate(uint256 amount) external nonReentrant onlyRole(OPERATOR_ROLE) {
+    /// Idle USDC -> the vault's own exchange collateral.
+    function allocate(uint256 amount) external nonReentrant onlyRole(MANAGER_ROLE) {
         if (amount == 0) revert InvalidAmount();
         asset.forceApprove(address(collateralVault), amount);
-        collateralVault.depositFor(operator, amount);
-        emit Allocated(operator, amount);
+        collateralVault.depositFor(address(this), amount);
+        emit Allocated(amount);
     }
 
-    /// Rotation requires the outgoing operator to have recalled everything,
-    /// otherwise its exchange balance would silently leave the NAV.
-    function setOperator(address newOperator) external onlyRole(DEFAULT_ADMIN_ROLE) {
-        if (newOperator == address(0)) revert InvalidAddress();
-        (uint256 collateral, PerpTypes.Position memory position,,,) = engine.accountState(operator);
-        if (collateral != 0 || position.size != 0) revert OperatorStillFunded();
-        address previous = operator;
-        _revokeRole(OPERATOR_ROLE, previous);
-        _grantRole(OPERATOR_ROLE, newOperator);
-        operator = newOperator;
-        emit OperatorUpdated(previous, newOperator);
+    /// Exchange collateral -> idle USDC. Reverts if it would breach the vault
+    /// account's margin (CollateralVault consults the engine risk hook).
+    function deallocate(uint256 amount) external nonReentrant onlyRole(MANAGER_ROLE) {
+        if (amount == 0) revert InvalidAmount();
+        collateralVault.withdraw(amount, address(this));
+        emit Deallocated(amount);
+    }
+
+    /// Delegate order-signing to the bot's session key via SignerRegistry (max 30d).
+    function approveSessionSigner(address signer, uint256 expiry) external onlyRole(MANAGER_ROLE) {
+        signerRegistry.approveSigner(signer, expiry);
+        sessionSigner = signer;
+        emit SessionSignerApproved(signer, expiry);
+    }
+
+    function revokeSessionSigner(address signer) external onlyRole(MANAGER_ROLE) {
+        signerRegistry.revokeSigner(signer);
+        if (sessionSigner == signer) sessionSigner = address(0);
+        emit SessionSignerRevoked(signer);
     }
 
     function setDepositsPaused(bool paused) external onlyRole(DEFAULT_ADMIN_ROLE) {

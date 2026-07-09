@@ -60,14 +60,18 @@ Manual order, when starting pieces individually:
 - **Telemetry**: every `TELEMETRY_INTERVAL_SECONDS` (default 5 min) the keeper logs its gas balance, the insurance fund reserve, and open notional to `.runtime/keeper.log`; alerts land in `.runtime/alerts.log` when keeper gas runs low or the reserve drops below 1% of open notional.
 - **Bad-debt coverage**: the insurance fund reserve is symbolic on this testnet (~0.04 USDC from fees). A single deep-underwater liquidation can exceed it; the deficit is recorded on-chain (`InsuranceDeficitRecorded`) and indexed into the `liquidations` table. Top up with `InsuranceFund.seed(amount)` from any funded account if a drill needs real coverage.
 
-## Market-maker vault (ADR-0005)
+## Market-maker vault (ADR-0005 v2, self-custody)
 
-- Deploy: `forge script script/DeployMakerVault.s.sol --root contracts` with `PROTOCOL_ADMIN_ADDRESS`, `MM_OPERATOR_ADDRESS`, `COLLATERAL_VAULT_ADDRESS`, `SETTLEMENT_ENGINE_ADDRESS` set. Record the address in the manifest and `MAKER_VAULT_ADDRESS`.
-- The operator EOA is the vault's exchange trading account; its keystore follows the relay pattern (`.runtime/keystores/`, ignored). It must hold nothing but vault funds or NAV double-counts.
-- Fund flow: LP `deposit` → operator `allocate` (idle → exchange collateral) → bot quotes → operator `recall` (CollateralVault.withdraw back to the vault) → LP `withdraw` (idle only). Use `node apps/market-maker/scripts/vault-ops.mjs status|deposit|withdraw|allocate|recall`.
-- Bot: configure `apps/market-maker/.env.example`, run `corepack pnpm --filter @templars/market-maker dev` (or `build` + `start`). Requires matcher, relay-indexer (risk snapshots), and the live oracle — orders are only accepted for ~5 s after each oracle publish.
-- The bot cancels its resting quotes on stale oracle (>`MM_ORACLE_STALE_SEC`) and re-derives the ladder from the on-chain oracle price each second; every fill costs the relay ~0.008 USDC in settlement gas, so watch relay balance when quoting tight.
+Live: MakerVault `0x0136253CA34aC94b1C3878836A2432656f995082` (manifest `contracts.makerVault`). The **vault contract is itself the exchange trading account** — it holds the collateral under its own address and delegates order-signing to the bot's session key via SignerRegistry. A stolen session key can trade the margin (revoke it) but can never move funds; withdrawals only leave through the vault's own LP-withdraw / manager-deallocate paths.
+
+- Deploy: `forge script script/DeployMakerVault.s.sol --root contracts` with `PROTOCOL_ADMIN_ADDRESS`, `MM_MANAGER_ADDRESS`, `COLLATERAL_VAULT_ADDRESS`, `SETTLEMENT_ENGINE_ADDRESS`, `SIGNER_REGISTRY_ADDRESS` set. Record the address in the manifest and `MAKER_VAULT_ADDRESS`.
+- Session key: generate the bot key with `node apps/market-maker/scripts/create-operator-wallet.mjs`, then delegate it: `vault-ops.mjs approve-signer <botAddr> [days]` (max 30d). Revoke with `revoke-signer`. The bot signs orders/cancels with this key on the vault's behalf; the matcher and engine accept it because SignerRegistry says it is approved.
+- Fund flow: LP `deposit` → manager `allocate` (idle → the vault's own exchange collateral) → bot quotes → manager `deallocate` (exchange collateral → idle) → LP `withdraw` (idle only). Use `node apps/market-maker/scripts/vault-ops.mjs status|deposit|withdraw|allocate|deallocate|approve-signer|revoke-signer`.
+- **Insurance fund must hold a working buffer.** A closing fill with realized profit is fronted from the insurance fund before the loser's loss is collected; if the reserve is smaller than that profit, `settleFill` reverts `InsufficientCollateral` (0x3a23d825). Seed it with `InsuranceFund.seed(amount)` from any funded account (kept at ~2 USDC on this testnet).
+- Bot: configure `apps/market-maker/.env.example` (set `MM_TRADING_ACCOUNT` = the vault address, keystore = the session key), run `corepack pnpm --filter @templars/market-maker dev` (or `build` + `start`). Requires matcher, relay-indexer (risk snapshots + SignerRegistry delegations), and the live oracle. Orders are accepted only while the risk snapshot is fresh (`RISK_MAX_AGE_SECONDS`, default 20 s).
+- The bot cancels its resting quotes on stale oracle (>`MM_ORACLE_STALE_SEC`) and re-derives the ladder from the on-chain oracle price each `MM_TICK_MS`; every fill costs the relay ~0.008 USDC in settlement gas, so watch relay balance when quoting tight.
 - Restart safety: open orders persist in `MM_ORDERS_FILE` and are cancelled on startup; the matcher has no open-orders endpoint, so never delete this file while orders may be resting.
+- On an engine redeploy the bot's `SETTLEMENT_ENGINE_ADDRESS` must be updated to the live engine (EIP-712 domain), or every order fails signature recovery. Carried-over positions keep their old `lastFundingIndex`; align the new engine's funding index (keeper `updateFunding`) or the first touch applies a spurious funding delta.
 
 ## Arc full-node fallback
 

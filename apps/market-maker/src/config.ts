@@ -8,6 +8,10 @@ const schema = z.object({
   POSITION_LEDGER_ADDRESS: z.string(),
   ORACLE_ADAPTER_ADDRESS: z.string(),
   MAKER_VAULT_ADDRESS: z.string().optional(),
+  // The exchange account the bot quotes for. In the self-custody model (ADR-0005 v2)
+  // this is the MakerVault address and the key below is a delegated session signer;
+  // if unset, the bot quotes for its own key's address (legacy operator-EOA model).
+  MM_TRADING_ACCOUNT: z.string().optional(),
   MATCHER_HTTP_URL: z.string().url().default("http://127.0.0.1:8080"),
   MATCHER_WS_URL: z.string().url().default("ws://127.0.0.1:8080/ws"),
   MM_KEYSTORE_PATH: z.string().optional(),
@@ -38,6 +42,7 @@ export interface BotConfig {
   positionLedger: string;
   oracleAdapter: string;
   makerVault?: string;
+  tradingAccount?: string;
   matcherHttpUrl: string;
   matcherWsUrl: string;
   keystorePath?: string;
@@ -73,6 +78,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): BotConfig {
     positionLedger: getAddress(value.POSITION_LEDGER_ADDRESS),
     oracleAdapter: getAddress(value.ORACLE_ADAPTER_ADDRESS),
     ...(value.MAKER_VAULT_ADDRESS ? { makerVault: getAddress(value.MAKER_VAULT_ADDRESS) } : {}),
+    ...(value.MM_TRADING_ACCOUNT ? { tradingAccount: getAddress(value.MM_TRADING_ACCOUNT) } : {}),
     matcherHttpUrl: value.MATCHER_HTTP_URL,
     matcherWsUrl: value.MATCHER_WS_URL,
     ...(value.MM_KEYSTORE_PATH ? { keystorePath: value.MM_KEYSTORE_PATH } : {}),

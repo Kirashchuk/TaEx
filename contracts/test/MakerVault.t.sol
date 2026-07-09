@@ -21,7 +21,8 @@ contract MakerVaultTest is TestBase {
 
     address private lpA = address(0xA);
     address private lpB = address(0xB);
-    address private operator = address(0x0E);
+    address private manager = address(0x0E);
+    address private botSigner = address(0x0B0B);
 
     MockUSDC private usdc;
     CollateralVault private vault;
@@ -30,6 +31,7 @@ contract MakerVaultTest is TestBase {
     RiskConfig private risks;
     PositionLedger private ledger;
     TestnetOracleAdapter private oracle;
+    SignerRegistry private signers;
     SettlementEngine private engine;
     MakerVault private maker;
 
@@ -43,9 +45,19 @@ contract MakerVaultTest is TestBase {
         ledger = new PositionLedger(address(this));
         fund = new InsuranceFund(vault, address(this));
         oracle = new TestnetOracleAdapter(address(this), address(this), 2e17);
+        signers = new SignerRegistry();
         engine = new SettlementEngine(
-            address(this), address(this), address(this), address(this), BTC, vault, registry, risks, ledger, fund,
-            new SignerRegistry()
+            address(this),
+            address(this),
+            address(this),
+            address(this),
+            BTC,
+            vault,
+            registry,
+            risks,
+            ledger,
+            fund,
+            signers
         );
         vault.grantRole(vault.SETTLEMENT_ROLE(), address(fund));
         ledger.grantRole(ledger.SETTLEMENT_ROLE(), address(engine));
@@ -79,13 +91,24 @@ contract MakerVaultTest is TestBase {
         );
         oracle.publish(BTC, PRICE, block.timestamp, 10e18, 1);
 
-        maker = new MakerVault(usdc, vault, engine, address(this), operator);
+        maker = new MakerVault(usdc, vault, engine, signers, address(this), manager);
         usdc.mint(lpA, 1_000e6);
         usdc.mint(lpB, 1_000e6);
         vm.prank(lpA);
         usdc.approve(address(maker), type(uint256).max);
         vm.prank(lpB);
         usdc.approve(address(maker), type(uint256).max);
+    }
+
+    // Force a position onto the vault's own exchange account (the vault is the trader).
+    function _setVaultPosition(int256 size, uint256 entry) private {
+        ledger.grantRole(ledger.SETTLEMENT_ROLE(), address(this));
+        ledger.setPosition(
+            address(maker),
+            BTC,
+            PerpTypes.Position({size: size, entryPrice: entry, realizedPnl: 0, lastFundingIndex: 0}),
+            0
+        );
     }
 
     function testFirstDepositMintsSharesMinusDeadShares() public {
@@ -107,17 +130,17 @@ contract MakerVaultTest is TestBase {
         assertEq(maker.totalAssets(), 150e6);
     }
 
-    function testAllocateMovesIdleToOperatorCollateralAndKeepsNav() public {
+    function testAllocateMovesIdleToVaultCollateralAndKeepsNav() public {
         vm.prank(lpA);
         maker.deposit(100e6, lpA);
-        vm.prank(operator);
+        vm.prank(manager);
         maker.allocate(80e6);
-        assertEq(vault.collateralOf(operator), 80e6);
+        assertEq(vault.collateralOf(address(maker)), 80e6);
         assertEq(usdc.balanceOf(address(maker)), 20e6);
         assertEq(maker.totalAssets(), 100e6);
     }
 
-    function testAllocateRequiresOperatorRole() public {
+    function testAllocateRequiresManagerRole() public {
         vm.prank(lpA);
         maker.deposit(100e6, lpA);
         vm.prank(lpA);
@@ -125,37 +148,40 @@ contract MakerVaultTest is TestBase {
         maker.allocate(10e6);
     }
 
-    function testNavGrowsWithOperatorTradingProfit() public {
+    function testDeallocateReturnsCollateralToIdle() public {
         vm.prank(lpA);
         maker.deposit(100e6, lpA);
-        vm.prank(operator);
+        vm.prank(manager);
+        maker.allocate(80e6);
+        vm.prank(manager);
+        maker.deallocate(50e6);
+        assertEq(vault.collateralOf(address(maker)), 30e6);
+        assertEq(usdc.balanceOf(address(maker)), 70e6);
+        assertEq(maker.totalAssets(), 100e6);
+    }
+
+    function testNavGrowsWithVaultTradingProfit() public {
+        vm.prank(lpA);
+        maker.deposit(100e6, lpA);
+        vm.prank(manager);
         maker.allocate(100e6);
-        // Trading profit lands as extra exchange collateral for the operator.
+        // Trading profit lands as extra exchange collateral for the vault account.
         usdc.mint(address(this), 25e6);
         usdc.approve(address(vault), 25e6);
-        vault.depositFor(operator, 25e6);
+        vault.depositFor(address(maker), 25e6);
         assertEq(maker.totalAssets(), 125e6);
-        // lpB now pays a higher share price.
         vm.prank(lpB);
         uint256 shares = maker.deposit(50e6, lpB);
         assertEq(shares, (uint256(50e6) * 100e6) / 125e6);
     }
 
-    function testNegativeOperatorEquityClampsNavToIdle() public {
+    function testNegativeVaultEquityClampsNavToIdle() public {
         vm.prank(lpA);
         maker.deposit(100e6, lpA);
-        vm.prank(operator);
+        vm.prank(manager);
         maker.allocate(40e6);
-        // Losing 1 BTC long entered at 50k while mark stays 50k: equity = 40 USDC.
-        // Push entry above mark so unrealized loss exceeds collateral.
-        ledger.grantRole(ledger.SETTLEMENT_ROLE(), address(this));
-        ledger.setPosition(
-            operator,
-            BTC,
-            PerpTypes.Position({size: 1e18, entryPrice: 51_000e18, realizedPnl: 0, lastFundingIndex: 0}),
-            0
-        );
-        // equity = 40e6 - 1000e6 < 0 -> NAV counts idle only.
+        // Long 1 BTC entered at 51k while mark is 50k: unrealized loss 1000 USDC > 40 collateral.
+        _setVaultPosition(1e18, 51_000e18);
         assertEq(maker.totalAssets(), 60e6);
     }
 
@@ -172,24 +198,11 @@ contract MakerVaultTest is TestBase {
     function testWithdrawRevertsWhenIdleInsufficient() public {
         vm.prank(lpA);
         maker.deposit(100e6, lpA);
-        vm.prank(operator);
+        vm.prank(manager);
         maker.allocate(90e6);
         vm.prank(lpA);
         vm.expectRevert(MakerVault.InsufficientIdle.selector);
         maker.withdraw(50e6, lpA);
-    }
-
-    function testOperatorRecallRestoresIdle() public {
-        vm.prank(lpA);
-        maker.deposit(100e6, lpA);
-        vm.prank(operator);
-        maker.allocate(90e6);
-        vm.prank(operator);
-        vault.withdraw(90e6, address(maker));
-        assertEq(usdc.balanceOf(address(maker)), 100e6);
-        assertEq(maker.totalAssets(), 100e6);
-        vm.prank(lpA);
-        assertEq(maker.withdraw(50e6, lpA), 50e6);
     }
 
     function testDepositsPausedBlocksDeposit() public {
@@ -202,34 +215,34 @@ contract MakerVaultTest is TestBase {
     function testDepositBrickedWhenNavZeroWithSupply() public {
         vm.prank(lpA);
         maker.deposit(100e6, lpA);
-        vm.prank(operator);
+        vm.prank(manager);
         maker.allocate(100e6);
-        ledger.grantRole(ledger.SETTLEMENT_ROLE(), address(this));
-        ledger.setPosition(
-            operator,
-            BTC,
-            PerpTypes.Position({size: 1e18, entryPrice: 51_000e18, realizedPnl: 0, lastFundingIndex: 0}),
-            0
-        );
+        _setVaultPosition(1e18, 51_000e18);
         assertEq(maker.totalAssets(), 0);
         vm.prank(lpB);
         vm.expectRevert(MakerVault.VaultInsolvent.selector);
         maker.deposit(50e6, lpB);
     }
 
-    function testSetOperatorRequiresEmptyOperatorAccount() public {
+    function testApproveAndRevokeSessionSigner() public {
+        uint256 expiry = block.timestamp + 7 days;
+        vm.prank(manager);
+        maker.approveSessionSigner(botSigner, expiry);
+        assertEq(maker.sessionSigner(), botSigner);
+        assertTrue(signers.isApproved(address(maker), botSigner));
+        // The engine treats a vault order signed by the session key as authorized.
+        assertTrue(engine.signerRegistry().isApproved(address(maker), botSigner));
+
+        vm.prank(manager);
+        maker.revokeSessionSigner(botSigner);
+        assertEq(maker.sessionSigner(), address(0));
+        assertTrue(!signers.isApproved(address(maker), botSigner));
+    }
+
+    function testApproveSessionSignerRequiresManagerRole() public {
         vm.prank(lpA);
-        maker.deposit(100e6, lpA);
-        vm.prank(operator);
-        maker.allocate(10e6);
-        vm.expectRevert(MakerVault.OperatorStillFunded.selector);
-        maker.setOperator(address(0xF));
-        vm.prank(operator);
-        vault.withdraw(10e6, address(maker));
-        maker.setOperator(address(0xF));
-        assertEq(maker.operator(), address(0xF));
-        assertTrue(maker.hasRole(maker.OPERATOR_ROLE(), address(0xF)));
-        assertTrue(!maker.hasRole(maker.OPERATOR_ROLE(), operator));
+        vm.expectRevert();
+        maker.approveSessionSigner(botSigner, block.timestamp + 1 days);
     }
 
     function testTotalAssetsRevertsOnStaleOracle() public {

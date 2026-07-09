@@ -18,10 +18,12 @@
     "stack:start": "powershell -ExecutionPolicy Bypass -File scripts/start-stack.ps1",
     "stack:stop": "powershell -ExecutionPolicy Bypass -File scripts/stop-stack.ps1",
     "journal:backup": "powershell -ExecutionPolicy Bypass -File scripts/backup-journal.ps1",
-    "dev": "pnpm --parallel --filter @templars/relay-indexer --filter @templars/web dev"
+    "dev": "pnpm --parallel --filter @templars/relay-indexer --filter @templars/web dev",
+    "prepare": "lefthook install"
   },
   "devDependencies": {
     "@openzeppelin/contracts": "5.6.1",
+    "lefthook": "^1.11.0",
     "typescript": "5.9.3",
     "viem": "2.54.6"
   }

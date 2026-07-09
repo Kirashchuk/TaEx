@@ -64,9 +64,9 @@
 - [x] Посіяно LP-депозит 15 USDC з deployer → allocate 12 USDC на оператора → бот котирує 2×2 лоти навколо оракула; живий тейк-філ (trader A купив 2 лоти по best-ask 63514.74) settled он-чейн (operator -0.0002 BTC, trader +0.0002) — 2026-07-08
 - [x] Виявлено+пофікшено: matcher DELETE cancel тепер вимагає підписаний `CancelOrder` (Фаза 3 змерджена паралельно) — бот кидав 415 на кожен requote; додано `signCancel` (EIP-712) у бот, 0 tick-error після фіксу, чисте перекотирування без накопичення ордерів — 2026-07-08
 - [x] Результат: після одного тейку NAV 15.0→15.31, ціна шара 1.00→1.0206 (+2% LP): захоплено спред + напрямний PnL шорту (ціна впала 63.5k→62k) — 2026-07-08
+- [x] **MakerVault v2 (self-custody, EIP-1271 через SignerRegistry) — 2026-07-09**: ваулт САМ є торговим акаунтом (колатерал під `address(this)`), бот підписує ордери/cancel session-ключем, делегованим через `approveSessionSigner`→SignerRegistry. Кастодіальну діру закрито: вкрадений session key лише торгує маржею до revoke, коштів вивести не може. Перенацілено на новий двигун 0xf0Aa. Контракт `MakerVault.sol` переписано (MANAGER_ROLE, allocate/deallocate, approve/revoke session signer, NAV=accountState(self); 14 forge-тестів). Matcher: `verify_cancel_delegated` — session key може і скасовувати (симетрично з place; golden-vector тест). Бот: `MM_TRADING_ACCOUNT`=ваулт, підпис ключем оператора. v2 = `0x0136253CA34aC94b1C3878836A2432656f995082` (Arcscan Pass), стара v1 `0xe47A…` розмотана і в manifest.supersededMakerVault. Живо доведено: делегований place + cancel (204) проти matcher'а.
 - [ ] Слідкувати за газом relay: кожен філ бота = ~0.008 USDC settleFill (пов'язано з моніторингом газу Фази 0)
 - [ ] (Опційно) LP-вкладка в web UI: deposit/withdraw/sharePrice
-- [ ] (Пізніше) EIP-1271 trading-акаунт для ваулта — разом з редеплоєм SettlementEngine під session keys (Фаза 4), прибирає кастодіальну діру operator-ключа
 
 ### Фаза 3 — Безпека API (до відкриття за межі LAN — обов'язково)
 - [x] Автентифікація cancel: EIP-712 `CancelOrder(account,clientOrderId,timestamp)`, вікно ±120с; matcher верифікує підпис власника (golden-vector тест проти ethers), web підписує через wagmi — 2026-07-08
@@ -149,6 +149,26 @@
 - `CollateralVault.depositFor` дозволяє контракту фундувати чужий exchange-акаунт — це і є легальний місток LP-коштів до operator EOA; зворотний шлях — `withdraw(amount, makerVault)` від оператора.
 
 **Наступний крок:** Фаза MM — keystore оператора, деплой, LP-посів, живий запуск бота (див. чекбокси фази).
+
+### 2026-07-09 — Ітерація: MakerVault v2 (self-custody, кастодіальну діру закрито)
+**Виконано:**
+- Переписано `MakerVault.sol` під self-custody: ваулт САМ — торговий акаунт. Колатерал під `address(this)` (`allocate`→`depositFor(self)`, `deallocate`→`collateralVault.withdraw(self)`), NAV=`accountState(self)`, `approveSessionSigner`/`revokeSessionSigner`→SignerRegistry, MANAGER_ROLE для казначейства/ключів, перший депозит oracle-незалежний. 14 forge-тестів; повний сьют 31/31.
+- Matcher: `domain.rs::verify_cancel_delegated` + обидва cancel-шляхи в `api.rs` — делегований session key може і скасовувати (симетрично з place). Golden-vector тест (ethers). Rust 18/18. Перебілджено release, стек піднято з новим бінарником.
+- Бот: `MM_TRADING_ACCOUNT`=ваулт; `this.account` (ваулт) відокремлено від `this.wallet` (session key) — підпис ордерів/cancel від імені ваулта. 22 vitest + typecheck. `.env.example`, `vault-ops.mjs` переписані під v2 (deallocate/approve-signer/revoke-signer, статус читає self).
+- **Жива міграція** (стек падав кілька разів через рестарти сесії, щоразу піднімав `start-stack.ps1`):
+  1. Розворот позиції оператора проти trader A (reduce-only×2, `flatten-operator.tmp.mjs`).
+  2. **Знайдено блокер**: `settleFill` ревертив `InsufficientCollateral` (0x3a23d825) у `settlePnl` — закриття шорту дало прибуток +0.286 USDC, а insurance fund мав лише 0.05, тож не міг профінансувати переможця до збору втрати. Це передумова роботи ММ узагалі (будь-який закривний філ з PnL). Засідано фонд `InsuranceFund.seed(2 USDC)` (permissionless) з deployer.
+  3. Оператор recall 12.14 USDC → стара v1; deployer LP-withdraw усі 15.14 (публікація свіжого оракула+вивід в одному процесі, бо scrypt-розшифровка keystore з'їдала 30с вікно свіжості).
+  4. Задеплоєно v2 `0x0136253CA34aC94b1C3878836A2432656f995082` (новий двигун+SignerRegistry, ~ forge script), Arcscan Pass. approveSessionSigner(operator, 30d) + deposit 15 + allocate 12 (жоден крок не потребує оракула).
+  5. Бот запущено з `MM_TRADING_ACCOUNT`=v2 — котирує 2×2 як ваулт, ордери прийняті (делегація через relay→risk-snapshot→matcher). Делегований cancel доведено прямо: оператор-підпис cancel ордера ваулта → 204, ордер знято.
+- v2 статус: NAV 15.0, 12 USDC колатералу **під адресою ваулта**, session signer=оператор. Кастодіальну діру закрито.
+
+**Знайдено нового:**
+- Перенесені позиції зберігають `lastFundingIndex` старого двигуна; новий двигун має інший fundingIndex → перший тач застосовує funding-дельту (тут дрібну, але треба вирівнювати keeper'ом при редеплої). Зафіксовано в operations.md/ADR.
+- Стара v1 (`0xe47A`) лишається задеплоєною але розмотана (тільки dead-shares residual); у manifest як `supersededMakerVault`.
+- tmp-скрипти міграції: `flatten-operator`, `migrate-oldvault`, `seed-v2`, `test-delegated-cancel`, `take-quote` (.tmp.mjs, untracked) — прибрати (Фаза 5).
+
+**Наступний крок:** моніторинг relay-газу під філи бота; опційно LP-вкладка в UI.
 
 ### 2026-07-08 — Ітерація: маркетмейкінг-ваулт запущено наживо
 **Виконано:**
@@ -264,6 +284,26 @@
 **Верифікація (жива, preview на 5173):** web typecheck зелений; панель рендерить усі 6 філів; перший рядок = MM-філ (maker `0x765a…f356`, seq 9, ціна 63514.74, комісії 0.0025/0.0064/0.0089, tx→Arcscan); підсумок Fees 0.0434 USDC; консоль 0 помилок; Trades CSV перший рядок звірено на живих даних; P&L-ендпойнт віддає `realized_pnl` (оператор MM=0, бо позиція ще відкрита — realized книжиться при закритті).
 
 **Стан:** зміни в робочому дереві (`TradeHistory.tsx`, `useExchangeData.ts`, `App.tsx`, `styles.css`) НЕ закоммічені (чекають рішення користувача про коміт; ризик, що паралельна сесія змете їх у свій коміт).
+
+---
+
+## Відкриті задачі і відомі проблеми (станом на 2026-07-09)
+
+### Нова задача — харденінг matcher проти несетлибельних ордерів (пріоритет: високий)
+- [ ] **Matcher має відхиляти суб-лот і суб-minNotional ордери в `place()` наперед.** Зараз matcher НЕ перевіряє кратність лоту (lotSize=1e14) і minNotional ($10=1e7 atomic), бо це on-chain-інваріанти. Тому ордер на 0.00005 BTC (пів-лота, $3.15) matcher приймає і матчить, але `settleFill` реверне `InvalidFill` → філ ніколи не сетлиться, relay ретраїть і палить газ. **Виявлено 2026-07-09** (користувач торгував 0.00005 з UI). Тимчасово прикрито guard'ом у web (`OrderTicket.placeOrder`, коміт c788890) — але це лише клієнт; прямий виклик API все ще створює отруйний філ. **Фікс:** у `place()` (services/exchange/src/api.rs) додати перевірку `quantity.abs() % LOT_SIZE == 0` і `notional >= MIN_NOTIONAL` (mark є в risk-снапшоті). Потребує rebuild+restart matcher.
+
+### Відомі проблеми / підводні камені (тримати в голові)
+1. **Relay падає/палить газ на несподіваних ревертах settleFill під час recovery.** Фікс 04ddc36 авто-discard'ить лише ПРОТУХЛІ філи; філи що реверять з іншої причини (InvalidFill суб-лот, engine-mismatch підпис після редеплою, replacement-fee) лишаються `failed` і ретраяться на кожному рестарті/replay → crash-loop і витік газу. Ручний фікс: `UPDATE relay_transactions SET status='discarded' WHERE status='failed'`. **TODO:** relay має discard'ити (не ретраїти вічно) на перманентних ревертах.
+2. **Веб серіалізував `nonce`/`expiry` як рядки** → matcher (u64) віддавав 422 «invalid type: string, expected u64» → у UI «Order rejected» для ВСІХ веб-ордерів. Фікс 479ffb2 (числа). Пильнувати інші u64-поля при змінах wire-формату.
+3. **Редеплой engine — небезпечний cut-over.** Матчер-журнал треба архівувати (старі підписи під старий EIP-712 domain не верифікуються → replay-падіння, тому тепер replay=TrustJournal); relay-черга має отруйні old-engine філи; MakerVault тримає адресу engine як immutable (не критично — NAV через `accountState` view коректний, але repoint при наступному редеплої); позиції зберігають старий `lastFundingIndex` → перший applyFunding на новому engine може дати спурйозну funding-дельту (вирівняти keeper'ом).
+4. **Вікно свіжості risk-снапшоту зв'язане з каденсом оракула.** Було 5с (жорстко) при оракулі 25с → ~83% ордерів реджектились. Тепер `RISK_MAX_AGE_SECONDS=22` + оракул 15с. Інваріант: вікно ≥ фактичного каденсу оракула (interval+~4с латентності) І < 30с (on-chain maxOracleAge), інакше або реджект, або settleFill OracleInvalid. Бот теж має власне вужче вікно place (`age 1..5`).
+5. **Base fee Arc НЕ завжди ~20 gwei — стрибає** (спостережено 73 gwei). Усі hardcoded-21-gwei tx (оракул/keeper/relay/e2e) зависають у мемпулі до спаду; симптом `pending>latest` без реверту. Діагностувати `getBlock('latest').baseFeePerGas` перед пошуком багу. Див. [[arc-testnet-gas-quirks]].
+6. **Nonce deployer'а спільний з оракулом** — зупиняти оракул перед будь-якими admin-tx з deployer, інакше nonce-гонка.
+7. **Крихкість стеку при teardown сесії.** Postgres-fallback і relay можуть померти коли сесія завершується; relay ще й crash-loop'ить на отруйних філах. Лікування — `start-stack.ps1` (піднімає Postgres першим). **Розглянути:** супервізія relay (як в оракула) + рестарт Postgres у start-stack якщо впав.
+8. **Pre-commit хук `cargo fmt --all --check` перевіряє ВЕСЬ воркспейс** — падає на будь-якому невідформатованому rust (навіть не в change-set). Запускати `cargo fmt --all` перед комітом. Аналогічно `forge fmt`. Не-rust коміти проходять (glob `*.rs` не матчиться).
+9. **Шляхи з пробілами** (`C:\Templars ArcExchange TaeX`): `Start-Process` вимагає квотування ArgumentList; bash НЕ можна `source` stack.env (розбиває шлях) — читати grep+cut.
+10. **Insurance fund як буфер закриття.** Закриваючий філ з realized-профітом фронтиться з insurance до збору збитку лузера; якщо резерв < профіту → `settleFill` реверне `InsufficientCollateral` (0x3a23d825). Тримати ~2 USDC (`InsuranceFund.seed`).
+11. **Market-ордер частково заповнюється** проти тонкої книги бота (~4–6 лотів) — залишок IOC відкидається. Не баг, але UX-нюанс для великих market-ордерів.
 
 ---
 

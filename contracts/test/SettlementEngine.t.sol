@@ -46,7 +46,17 @@ contract SettlementEngineTest is TestBase {
         oracle = new TestnetOracleAdapter(address(this), address(this), 2e17);
         signers = new SignerRegistry();
         engine = new SettlementEngine(
-            address(this), address(this), address(this), address(this), BTC, vault, registry, risks, ledger, fund, signers
+            address(this),
+            address(this),
+            address(this),
+            address(this),
+            BTC,
+            vault,
+            registry,
+            risks,
+            ledger,
+            fund,
+            signers
         );
 
         vault.grantRole(vault.SETTLEMENT_ROLE(), address(fund));

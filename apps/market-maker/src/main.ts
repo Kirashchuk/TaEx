@@ -48,6 +48,11 @@ class MarketMaker {
   private lastChainRefresh = 0;
   private stopped = false;
 
+  /** The exchange account the bot quotes for. Equals the vault address in the
+   * self-custody model (wallet is then just a delegated session signer), or the
+   * wallet's own address in the legacy operator-EOA model. */
+  private readonly account: string;
+
   constructor(
     private readonly config: BotConfig,
     private readonly wallet: BaseWallet,
@@ -59,7 +64,9 @@ class MarketMaker {
       vault: Contract;
     },
     private readonly market: MarketParams,
-  ) {}
+  ) {
+    this.account = config.tradingAccount ?? wallet.address;
+  }
 
   private get quoteParams(): QuoteParams {
     return {
@@ -78,7 +85,7 @@ class MarketMaker {
       await this.cancelOrder(order.clientOrderId).catch(() => undefined);
     }
     this.store.save([]);
-    log("startup", { account: this.wallet.address, dryRun: this.config.dryRun });
+    log("startup", { account: this.account, signer: this.wallet.address, dryRun: this.config.dryRun });
     this.connectWs();
     while (!this.stopped) {
       const startedAt = Date.now();
@@ -147,7 +154,7 @@ class MarketMaker {
         const lotsWad = quote.lots * this.market.lotSize;
         const clientOrderId = freshClientOrderId();
         const intent = {
-          account: this.wallet.address,
+          account: this.account,
           quantityWad: quote.side === "buy" ? lotsWad : -lotsWad,
           priceWad: quote.price,
           nonce: this.nextNonce(),
@@ -191,10 +198,10 @@ class MarketMaker {
 
   private async refreshChainState(now: number): Promise<void> {
     const [position, collateral] = await Promise.all([
-      this.contracts.ledger.getFunction("getPosition")(this.wallet.address, BTC_PERP_MARKET_ID) as Promise<{
+      this.contracts.ledger.getFunction("getPosition")(this.account, BTC_PERP_MARKET_ID) as Promise<{
         size: bigint;
       }>,
-      this.contracts.vault.getFunction("collateralOf")(this.wallet.address) as Promise<bigint>,
+      this.contracts.vault.getFunction("collateralOf")(this.account) as Promise<bigint>,
     ]);
     this.inventory.onChainRefresh(position.size / this.market.lotSize, now);
     this.collateralUsdc = collateral;
@@ -242,8 +249,8 @@ class MarketMaker {
   }
 
   private async cancelOrder(clientOrderId: string): Promise<void> {
-    const auth = await signCancel(this.wallet, this.config.settlementEngine, this.wallet.address, clientOrderId);
-    await this.matcher.cancel(this.wallet.address, clientOrderId, auth);
+    const auth = await signCancel(this.wallet, this.config.settlementEngine, this.account, clientOrderId);
+    await this.matcher.cancel(this.account, clientOrderId, auth);
   }
 
   handleWsMessage(raw: string): void {
@@ -257,7 +264,7 @@ class MarketMaker {
     const fill = event.data as WsFill;
     const now = Math.floor(Date.now() / 1_000);
     for (const role of [fill.maker, fill.taker]) {
-      if (role.order.account.toLowerCase() !== this.wallet.address.toLowerCase()) continue;
+      if (role.order.account.toLowerCase() !== this.account.toLowerCase()) continue;
       const filledWad = BigInt(fill.quantity);
       const filledLots = filledWad / this.market.lotSize;
       const delta = role.order.quantity.startsWith("-") ? -filledLots : filledLots;

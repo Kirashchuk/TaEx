@@ -16,8 +16,9 @@
     "oracleAdapter": "0x959672a0C03413D407a45E2612C03Ab9423C25fb",
     "settlementEngine": "0xf0AaA58295C584B7fa592f73A3C21CfD3f7677b7",
     "signerRegistry": "0x649B6ae7c37494e805d77C0F8BA1113F7B6128D3",
-    "makerVault": "0xe47Aa91e18CDf323a7AeF14334f5Bb2784010e4A",
-    "supersededSettlementEngine": "0x3571bab2581D615f089e9131cDAfe15C39EDC091"
+    "makerVault": "0x0136253CA34aC94b1C3878836A2432656f995082",
+    "supersededSettlementEngine": "0x3571bab2581D615f089e9131cDAfe15C39EDC091",
+    "supersededMakerVault": "0xe47Aa91e18CDf323a7AeF14334f5Bb2784010e4A"
   },
   "roles": {
     "protocolAdmin": "0x72CA27CC843373671DaA8F4876C36aa84ee74A3E",
@@ -28,7 +29,8 @@
     "oraclePublisher": "0x72CA27CC843373671DaA8F4876C36aa84ee74A3E",
     "settlementRelay": "0xA3d8E3b543a79D326f492d610Ab35241f3533F9B",
     "makerVaultAdmin": "0x72CA27CC843373671DaA8F4876C36aa84ee74A3E",
-    "makerVaultOperator": "0x765a58cBBf6b0251fC9E22A8361c4ED84aCBf356"
+    "makerVaultManager": "0x72CA27CC843373671DaA8F4876C36aa84ee74A3E",
+    "makerVaultSessionSigner": "0x765a58cBBf6b0251fC9E22A8361c4ED84aCBf356"
   },
   "market": {
     "id": "0x4254432d50455250000000000000000000000000000000000000000000000000",
@@ -54,6 +56,17 @@
     "rolesMigrated": "PositionLedger + InsuranceFund SETTLEMENT_ROLE moved to the new engine; CollateralVault risk hook repointed; old engine roles revoked (verified on-chain)",
     "note": "PositionLedger/CollateralVault/InsuranceFund unchanged, so positions and collateral carry over; engine-local funding index resets to 0 (was 0, never applied)",
     "arcscanVerified": "SignerRegistry and SettlementEngine both Pass-Verified on testnet.arcscan.app (Blockscout, solc 0.8.30, optimizer 20000 runs) 2026-07-08"
+  },
+  "makerVaultV2": {
+    "reason": "ADR-0005 v2 self-custody: the vault is now itself the exchange trading account; the bot signs via a SignerRegistry-delegated session key, so a stolen key can trade margin but cannot move funds. Also repoints from the superseded engine 0x3571 to the new engine 0xf0Aa.",
+    "date": "2026-07-09",
+    "makerVault": "0x0136253CA34aC94b1C3878836A2432656f995082",
+    "manager": "0x72CA27CC843373671DaA8F4876C36aa84ee74A3E",
+    "sessionSigner": "0x765a58cBBf6b0251fC9E22A8361c4ED84aCBf356",
+    "arcscanVerified": "MakerVault Pass-Verified on testnet.arcscan.app (Blockscout) 2026-07-09",
+    "migration": "Old vault v1 (0xe47A) fully unwound: operator position flattened vs trader A, collateral recalled, LP withdrawn to deployer. v2 seeded 15 USDC LP / 12 allocated to the vault's own exchange collateral. Insurance fund seeded to 2.05 USDC so realized-PnL closes can front the winner before collecting the loser (was ~0.05, closing trades reverted InsufficientCollateral).",
+    "matcherChange": "domain.rs verify_cancel_delegated + api.rs cancel paths: a delegated session key can now cancel the account's orders (symmetric with placement). Proven live: operator-signed cancel of a vault order accepted (204).",
+    "insuranceReserveUsdcAtomicAfterSeed": "2050569"
   },
   "e2e": {
     "traders": [

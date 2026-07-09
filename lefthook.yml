@@ -1,0 +1,38 @@
+# Git hooks for the Templars monorepo (Rust workspace + pnpm + Foundry).
+# Managed by lefthook — https://lefthook.dev
+#
+# Activate:   pnpm install            # the "prepare" script runs `lefthook install`
+# Manual:     pnpm lefthook install
+# Skip once:  git commit --no-verify  (or LEFTHOOK=0 git commit ...)
+# Dry run:    pnpm lefthook run pre-commit
+#
+# pre-commit stays fast (format + typecheck). The heavy test/lint suites run on
+# pre-push. Each command only fires when a matching file is in the change set.
+
+pre-commit:
+  parallel: true
+  commands:
+    ts-typecheck:
+      glob: "*.{ts,tsx}"
+      run: pnpm typecheck
+    rust-fmt:
+      glob: "*.rs"
+      run: cargo fmt --all -- --check
+    sol-fmt:
+      glob: "*.sol"
+      run: forge fmt --check --root contracts
+
+pre-push:
+  parallel: true
+  commands:
+    ts-test:
+      glob: "*.{ts,tsx}"
+      run: pnpm -r test
+    # clippy + tests run sequentially: both compile and contend on the same
+    # cargo target lock, so parallelizing them just serializes with overhead.
+    rust:
+      glob: "*.rs"
+      run: cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace --all-targets
+    sol-test:
+      glob: "*.sol"
+      run: forge test --root contracts

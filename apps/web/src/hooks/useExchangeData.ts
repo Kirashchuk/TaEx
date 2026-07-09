@@ -154,6 +154,26 @@ export function useAccountFills() {
   });
 }
 
+/** Every settled fill on the exchange, newest first — not filtered by wallet. */
+export function useAllFills() {
+  return useQuery({
+    queryKey: ["allFills"],
+    refetchInterval: 15_000,
+    queryFn: async (): Promise<AccountFillRow[]> => {
+      const response = await fetch(`${relayUrl}/v1/fills`);
+      if (!response.ok) throw new Error("fills unavailable");
+      return response.json() as Promise<AccountFillRow[]>;
+    },
+  });
+}
+
+/** On-chain account snapshot used to attach authoritative realized PnL to the trade export. */
+export async function fetchAccount(address: string): Promise<AccountInfo | null> {
+  const response = await fetch(`${relayUrl}/v1/accounts/${address}`);
+  if (!response.ok) return null;
+  return response.json() as Promise<AccountInfo>;
+}
+
 /** Derived margin/PnL metrics for a single-market cross-margin account. Display only — floats. */
 export interface AccountMetrics {
   sizeBtc: number;

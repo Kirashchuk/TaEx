@@ -81,3 +81,19 @@ footer{height:28px;display:flex;align-items:end;justify-content:space-between;co
 .session-remaining{margin:0;color:#d5dce5;font:9px "IBM Plex Mono"}
 .session-key{margin:0;color:var(--muted);font:8px "IBM Plex Mono"}
 .session-status{margin:8px 14px 0;color:var(--muted);font:8px "IBM Plex Mono";line-height:1.35;min-height:20px}
+
+/* Trade history (all accounts) + CSV export */
+.trade-history{margin-top:8px}
+.trade-history .panel-title{height:auto;min-height:40px;flex-wrap:wrap;gap:8px;padding:10px 14px}
+.history-actions{display:flex;gap:6px;flex-wrap:wrap}
+.history-actions button{height:26px;padding:0 11px;border:1px solid #4e376e;background:#151d29;color:#cda6ff;font:600 9px "IBM Plex Mono";cursor:pointer}
+.history-actions button:disabled{opacity:.4;cursor:default}
+.history-summary{display:flex;flex-wrap:wrap;gap:18px;padding:0 14px 10px;color:var(--muted);font:9px "IBM Plex Mono"}
+.history-summary b{color:#d5dce5;font-weight:600}
+.history-status{color:var(--violet)}
+.history-row{display:grid;grid-template-columns:1.5fr .9fr .8fr .9fr 1fr 1fr .8fr .8fr .8fr 1fr .8fr;min-width:1000px;height:30px;align-items:center;padding:0 14px;border-bottom:1px solid #182637;font:9px "IBM Plex Mono";white-space:nowrap}
+.history-row span:nth-child(n+2),.history-row a{text-align:right}
+.history-row.head{height:34px;color:var(--muted);position:sticky;top:0;background:var(--surface)}
+.history-row a{color:var(--violet)}
+.trade-history .table-scroll{max-height:280px;overflow-y:auto}
+@media(max-width:1300px){.history-row{min-width:940px}}

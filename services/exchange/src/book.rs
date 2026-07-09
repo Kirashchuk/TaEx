@@ -348,7 +348,11 @@ mod tests {
     fn ioc_orders_take_liquidity_and_never_rest() {
         let mut book = OrderBook::default();
         book.place(order("0x01", 1, -1_000, 100, 1)).unwrap();
-        let ioc = order_with(order("0x02", 2, 3_000, 100, 2), crate::domain::TimeInForce::Ioc, false);
+        let ioc = order_with(
+            order("0x02", 2, 3_000, 100, 2),
+            crate::domain::TimeInForce::Ioc,
+            false,
+        );
         let fills = book.place(ioc).unwrap();
         assert_eq!(fills.len(), 1);
         assert_eq!(fills[0].quantity, 1_000);
@@ -361,12 +365,23 @@ mod tests {
     fn post_only_rejects_crossing_and_rests_passive() {
         let mut book = OrderBook::default();
         book.place(order("0x01", 1, -1_000, 100, 1)).unwrap();
-        let crossing = order_with(order("0x02", 2, 1_000, 100, 2), crate::domain::TimeInForce::Gtc, true);
-        assert!(matches!(book.place(crossing), Err(BookError::PostOnlyWouldCross)));
+        let crossing = order_with(
+            order("0x02", 2, 1_000, 100, 2),
+            crate::domain::TimeInForce::Gtc,
+            true,
+        );
+        assert!(matches!(
+            book.place(crossing),
+            Err(BookError::PostOnlyWouldCross)
+        ));
         // book unchanged after the rejection
         assert_eq!(book.snapshot(10).asks[0].quantity, 1_000);
 
-        let passive = order_with(order("0x02", 3, 1_000, 99, 3), crate::domain::TimeInForce::Gtc, true);
+        let passive = order_with(
+            order("0x02", 3, 1_000, 99, 3),
+            crate::domain::TimeInForce::Gtc,
+            true,
+        );
         let fills = book.place(passive).unwrap();
         assert!(fills.is_empty());
         assert_eq!(book.snapshot(10).bids[0].price, 99);

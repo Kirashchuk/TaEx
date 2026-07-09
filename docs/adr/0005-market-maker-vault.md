@@ -65,3 +65,35 @@ Three-part module:
 - Each fill costs the relay ~0.008 USDC gas; passive quoting means fills arrive at taker
   rate, but gas monitoring (Phase 0) becomes more urgent.
 - Matcher journal grows with every place/cancel; requote thresholds keep churn bounded.
+
+## Addendum — v2 self-custody (2026-07-09, supersedes the operator-EOA decision)
+
+Once SettlementEngine was redeployed for Phase-4 session keys (SignerRegistry +
+`isApproved` checks in `settleFill`), the EIP-1271-style option above became available
+without further engine work, so we took it. **The MakerVault contract is now itself the
+exchange trading account:** `allocate` deposits into the vault's own collateral
+(`depositFor(address(this))`), NAV reads `accountState(address(this))`, and the bot's key
+is a *delegated session signer* the vault approves via `approveSessionSigner` →
+`SignerRegistry.approveSigner`. Orders and cancels carry `account = vault`, signed by the
+session key; the matcher (`verify_delegated` for orders, new `verify_cancel_delegated` for
+cancels) and the engine accept them because the signer is a live delegate.
+
+This **closes the custody hole**: a stolen session key can only trade the vault's margin
+until it is revoked — it cannot withdraw funds, because custody never leaves the vault
+contract (withdrawals go through the vault's LP `withdraw` / manager `deallocate`, both
+gated on vault roles, not the session key). The operator-EOA model in the original
+decision is retired.
+
+Two operational facts surfaced during the live migration and are now load-bearing:
+- **Insurance-fund buffer is required.** `settleFill` pays a closing fill's winner *from*
+  the insurance fund before collecting the loser's loss, so the reserve must exceed the
+  largest single fronted profit or settlement reverts `InsufficientCollateral`. Kept ~2
+  USDC on testnet via `InsuranceFund.seed`.
+- **Engine-redeploy coupling.** The bot's signing domain (`SETTLEMENT_ENGINE_ADDRESS`)
+  must equal the engine the matcher runs; carried-over positions retain their old
+  `lastFundingIndex`, so the new engine's funding index must be aligned or the first touch
+  applies a spurious funding delta.
+
+Live: MakerVault `0x0136253CA34aC94b1C3878836A2432656f995082` (Arcscan-verified), session
+signer `0x765a…f356`, seeded 15 USDC LP / 12 allocated; delegated place and cancel both
+proven against the running matcher.
