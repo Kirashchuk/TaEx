@@ -23,7 +23,7 @@ export function OrderTicket({ markPrice }: { markPrice: number }) {
   const [priceTouched, setPriceTouched] = useState(false);
   const [triggerPrice, setTriggerPrice] = useState("");
   const [triggerDirection, setTriggerDirection] = useState<"above" | "below">("below");
-  const [quantity, setQuantity] = useState("0.100");
+  const [quantity, setQuantity] = useState("0.0002");
   const [allocation, setAllocation] = useState<number | null>(null);
   // follow the mark price until the trader edits the field
   useEffect(() => {
@@ -49,6 +49,20 @@ export function OrderTicket({ markPrice }: { markPrice: number }) {
 
   async function placeOrder() {
     if (!address || !settlementEngineAddress) return setStatus("Connect a wallet and configure the deployment address.");
+    // Reject orders the on-chain settlement can never accept: the fill quantity must be a
+    // whole lot (0.0001 BTC) and clear the $10 min-notional, or settleFill reverts InvalidFill
+    // and the trade never settles. The matcher does not gate these, so guard here.
+    const qty = Number(quantity);
+    const lots = Math.round(qty / LOT_BTC);
+    if (!(qty > 0) || Math.abs(qty - lots * LOT_BTC) > 1e-9) {
+      return setStatus(`Quantity must be a multiple of ${LOT_BTC} BTC (1 lot).`);
+    }
+    const refPrice = kind === "market" ? markPrice : Number(price) || markPrice;
+    const notional = qty * refPrice;
+    if (refPrice > 0 && notional < 10) {
+      const minLots = Math.ceil(10 / (refPrice * LOT_BTC));
+      return setStatus(`Order too small: $${notional.toFixed(2)} notional. Minimum is $10 (~${minLots} lots = ${(minLots * LOT_BTC).toFixed(4)} BTC).`);
+    }
     try {
       setPending(true);
       const nonce = BigInt(Date.now());
