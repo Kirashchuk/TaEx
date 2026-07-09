@@ -3,6 +3,7 @@ packages:
   - packages/*
 allowBuilds:
   esbuild: true
+  lefthook: true
 minimumReleaseAgeExclude:
   - viem@2.54.6
   - '@vitest/expect@4.1.10'
