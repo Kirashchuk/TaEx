@@ -1,4 +1,4 @@
-# Templars Exchange on Arc Testnet
+# Templars Exchange (TaEX) — perpetual exchange built on Arc
 
 Hybrid BTC perpetual exchange prototype: deterministic Rust CLOB and risk gate, EIP-712 signed fills, immutable Solidity custody/settlement, PostgreSQL projection, controlled relay/oracle, and a React trading terminal. This repository is testnet-only and must not be used with real funds.
 

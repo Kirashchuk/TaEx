@@ -1,4 +1,4 @@
-# Feature Specification: Templars Exchange Arc Testnet MVP
+# Feature Specification: Templars Exchange (TaEX) — Arc Testnet MVP
 
 **Status:** Accepted for implementation  
 **Date:** 2026-07-06  
