@@ -287,6 +287,25 @@
 
 ---
 
+### 2026-08-03 — Ітерація: нейминг проєкту (Arc прибрано з назви)
+**Причина:** Arc Brand Guidelines / Partner Toolkit просять не вставляти назву мережі у власну назву продукту, а згадувати її поруч («MerchantHub now supports Arc Network», не «Arc MerchantHub»). «Templars Arc Exchange» — композитний знак із чужою маркою: не реєструється, ризик implied endorsement, і прив'язує бренд до одного чейну.
+
+**Канон:** назва — **Templars Exchange**, скорочено **TaEX**. Позиціювання поруч — *perpetual exchange built on Arc*.
+
+**Виконано (коміт c7af5cf, запушено в origin/main):**
+- `TaEX_Perpetual_Exchange.pptx` слайд 1: підзаголовок «Templars Arc Exchange» → «Templars Exchange»; блерб → «A perpetual futures exchange **built on Arc**, with deterministic offchain matching…». Метадані `docProps/core.xml` були плейсхолдером `PptxGenJS Presentation` → назва проєкту + Templars Labs. Дек тепер трекається git'ом (був untracked).
+- `README.md` h1 → `Templars Exchange (TaEX) — perpetual exchange built on Arc`
+- `apps/web/index.html` `<title>` + meta description → назва + TaEX + built on Arc
+- `specs/001-arc-testnet-perp-dex/spec.md` h1 → `Templars Exchange (TaEX) — Arc Testnet MVP`
+
+**НЕ чіпав (свідомо):** EIP-712 domain `name: "Templars Exchange"` у `contracts/src/SettlementEngine.sol:100`, `services/exchange/src/domain.rs:191`, `packages/shared/src/index.ts:87` — частина підпис-домену задеплоєного движка, зміна зламала б усі підписи. Описові згадки Arc (Arc Testnet, Arcscan, «on Arc», chain 5042002, `scripts/deploy-arc-testnet.ps1`, `arc:check`, `DeployArcPerp.s.sol`) — nominative use, дозволено.
+
+**Лишилось (тільки вручну):** локальна папка `C:\Templars ArcExchange TaeX` досі містить «ArcExchange» — публічно не видно, але перейменування зачепить усі абсолютні шляхи в скриптах/env/keystore. GitHub-репо `Kirashchuk/TaEx` уже чистий.
+
+**Верифікація:** `validate.py --original` → All validations PASSED; слайд 1 відрендерено (LibreOffice → pdftoppm), текст не переповнює бокс; grep по всьому деку — жодної згадки Arc у позиції назви.
+
+---
+
 ## Відкриті задачі і відомі проблеми (станом на 2026-07-09)
 
 ### Нова задача — харденінг matcher проти несетлибельних ордерів (пріоритет: високий)
