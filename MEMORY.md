@@ -304,7 +304,8 @@
 
 **Лишилось (тільки вручну):**
 - Локальна папка `C:\Templars ArcExchange TaeX` досі містить «ArcExchange» — публічно не видно, але перейменування зачепить усі абсолютні шляхи в скриптах/env/keystore. GitHub-репо `Kirashchuk/TaEx` уже чистий.
-- У корені репо лежить нетрекований `TaEX Perpetual Exchange.pptx` (з пробілами, 12:33) — застаріла копія пітч-деку ще без «built on Arc». Дублює `TaEX_Perpetual_Exchange_pitch.pptx`, треба видалити вручну, щоб не подати не ту версію.
+- ~~Нетрекований `TaEX Perpetual Exchange.pptx` у корені репо~~ — видалено 2026-08-03 (застаріла копія пітч-деку без «built on Arc», md5 `fd5a779…`; бекап у скретчпаді сесії). У корені лишилися рівно два деки, обидва трековані.
+- ~~У пітч-деку немає `docProps`~~ — додано 2026-08-03. Пітч-дек експортований з Google Slides (`x-fontdata`/`obfuscatedFont` у Content_Types), тому docProps не було зовсім. Дописано `docProps/core.xml` + override в `[Content_Types].xml` + `rIdCoreProps` у `_rels/.rels`. Перевірено: validate.py PASSED, python-pptx читає title/author, LibreOffice рендерить усі 12 слайдів.
 
 **Верифікація:** `validate.py --original` → All validations PASSED; слайд 1 відрендерено (LibreOffice → pdftoppm), текст не переповнює бокс; grep по всьому деку — жодної згадки Arc у позиції назви.
 
