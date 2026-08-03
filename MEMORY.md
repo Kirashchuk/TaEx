@@ -300,7 +300,11 @@
 
 **НЕ чіпав (свідомо):** EIP-712 domain `name: "Templars Exchange"` у `contracts/src/SettlementEngine.sol:100`, `services/exchange/src/domain.rs:191`, `packages/shared/src/index.ts:87` — частина підпис-домену задеплоєного движка, зміна зламала б усі підписи. Описові згадки Arc (Arc Testnet, Arcscan, «on Arc», chain 5042002, `scripts/deploy-arc-testnet.ps1`, `arc:check`, `DeployArcPerp.s.sol`) — nominative use, дозволено.
 
-**Лишилось (тільки вручну):** локальна папка `C:\Templars ArcExchange TaeX` досі містить «ArcExchange» — публічно не видно, але перейменування зачепить усі абсолютні шляхи в скриптах/env/keystore. GitHub-репо `Kirashchuk/TaEx` уже чистий.
+**Другий дек (коміт d393691):** з'явилася скорочена 12-слайдова версія під 3-хвилинний пітч (об'єднані access+liquidity, немає platform-fit / execution-model / maker-vault слайдів). Назва в ній була вже чиста, але блерб — старої редакції без «built on Arc»; дописано. Закомічено як `TaEX_Perpetual_Exchange_pitch.pptx` поряд із повним `TaEX_Perpetual_Exchange.pptx` (16 слайдів). У пітч-деку **немає `docProps` взагалі** — плейсхолдера PptxGenJS нема, але й назви у властивостях файлу теж; PowerPoint підставить при першому збереженні.
+
+**Лишилось (тільки вручну):**
+- Локальна папка `C:\Templars ArcExchange TaeX` досі містить «ArcExchange» — публічно не видно, але перейменування зачепить усі абсолютні шляхи в скриптах/env/keystore. GitHub-репо `Kirashchuk/TaEx` уже чистий.
+- У корені репо лежить нетрекований `TaEX Perpetual Exchange.pptx` (з пробілами, 12:33) — застаріла копія пітч-деку ще без «built on Arc». Дублює `TaEX_Perpetual_Exchange_pitch.pptx`, треба видалити вручну, щоб не подати не ту версію.
 
 **Верифікація:** `validate.py --original` → All validations PASSED; слайд 1 відрендерено (LibreOffice → pdftoppm), текст не переповнює бокс; grep по всьому деку — жодної згадки Arc у позиції назви.
 
